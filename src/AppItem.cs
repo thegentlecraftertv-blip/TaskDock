@@ -32,6 +32,40 @@ public sealed class AppItem : INotifyPropertyChanged
         ?? (IsActive ? ActiveBrush : RunningBrush);
     public string Initial => string.IsNullOrEmpty(Name) ? "?" : Name[..1].ToUpperInvariant();
 
+    /// <summary>Einheitliche Kachel hinter dem Symbol (Einstellung "Symbol-Kacheln").</summary>
+    public static bool TilesEnabled { get; set; } = true;
+
+    private Brush? _tile;
+    private ImageSource? _tileFor;
+
+    /// <summary>Abgerundete Kachel in der Farbe des Symbols (weicher Verlauf) – null, wenn ausgeschaltet.</summary>
+    public Brush? TileBrush
+    {
+        get
+        {
+            if (!TilesEnabled || Icon == null) return null;
+            if (_tile != null && ReferenceEquals(_tileFor, Icon)) return _tile;
+            _tileFor = Icon;
+            _tile = MakeTile(Icon as System.Windows.Media.Imaging.BitmapSource);
+            return _tile;
+        }
+    }
+
+    private static Brush MakeTile(System.Windows.Media.Imaging.BitmapSource? icon)
+    {
+        Color c = Color.FromRgb(0x8A, 0x90, 0xA0);
+        try
+        {
+            var palette = Palette.FromImage(icon, 4);
+            if (palette.Length > 0)
+                c = palette.OrderByDescending(p => Math.Max(p.R, Math.Max(p.G, p.B)) - Math.Min(p.R, Math.Min(p.G, p.B))).First();
+        }
+        catch { }
+        var g = new LinearGradientBrush(Color.FromArgb(0x5C, c.R, c.G, c.B), Color.FromArgb(0x24, c.R, c.G, c.B), 90);
+        g.Freeze();
+        return g;
+    }
+
     /// <summary>Bei eingeschalteter Fenstervorschau ersetzt die Vorschau den Tooltip.</summary>
     public static bool PreviewsEnabled { get; set; }
 

@@ -41,6 +41,7 @@ internal sealed class DockHoverFx
         public double S = 1, X, Y, Glow;           // aktuelle Werte
         public double TS = 1, TX, TY, TGlow;       // Zielwerte
         public double VY;                          // Hüpfen: Geschwindigkeit
+        public double LY, LV;                      // Start-Hüpfen (App wird gestartet): Höhe und Geschwindigkeit
         public DropShadowEffect? Effect;
         public Color GlowColor = Colors.White;
         public bool WasHovered;
@@ -53,6 +54,55 @@ internal sealed class DockHoverFx
     private TimeSpan _lastFrame;
 
     public string Mode { get; set; } = "lupe";
+
+    /// <summary>Symbole gleiten beim Umsortieren, neue wachsen herein, gestartete Apps hüpfen.</summary>
+    public bool AppAnimations { get; set; } = true;
+
+    private Dictionary<string, double> _lastLefts = new();
+    private readonly Dictionary<string, long> _launching = new();
+
+    private static string KeyOf(FrameworkElement el) => (el.DataContext as AppItem)?.Key ?? el.GetHashCode().ToString();
+
+    /// <summary>
+    /// Nach jeder Änderung der App-Liste (nach dem Layout) aufrufen: Symbole, die einen neuen Platz haben, starten an
+    /// ihrer alten Stelle und gleiten hinüber; neue Symbole wachsen aus der Mitte heraus.
+    /// </summary>
+    public void TrackLayout()
+    {
+        var items = Containers();
+        var now = new Dictionary<string, double>();
+        bool any = false, first = _lastLefts.Count == 0;
+        foreach (var (el, fx, left, _) in items)
+        {
+            var key = KeyOf(el);
+            now[key] = left;
+            if (first || !AppAnimations) continue;
+            if (_lastLefts.TryGetValue(key, out var old))
+            {
+                if (Math.Abs(old - left) > 0.5)
+                {
+                    fx.X += old - left;
+                    any = true;
+                }
+            }
+            else
+            {
+                fx.S = 0.35; // neu: wächst herein
+                any = true;
+            }
+        }
+        _lastLefts = now;
+        if (any) Start();
+    }
+
+    /// <summary>App wird gestartet: ihr Symbol hüpft, bis ein Fenster da ist (höchstens 12 s).</summary>
+    public void Launching(string appKey)
+    {
+        if (!AppAnimations) return;
+        _launching[appKey] = Environment.TickCount64 + 12000;
+        Containers(); // Symbol bekannt machen, auch wenn die Maus noch nie darüber war
+        Start();
+    }
 
     /// <param name="elements">Die App-Symbole von links nach rechts (Haupt-Dock oder Dock eines weiteren Bildschirms).</param>
     public DockHoverFx(Func<IEnumerable<FrameworkElement>> elements) => _elements = elements;
@@ -179,8 +229,26 @@ internal sealed class DockHoverFx
         double k = 1 - Math.Exp(-dt * 16);   // weich, unabhängig von der Bildrate
         bool moving = false;
 
-        foreach (var fx in _fx.Values)
+        long tick = Environment.TickCount64;
+        foreach (var (el, fx) in _fx)
         {
+            // Start-Hüpfen: unabhängig von der Hover-Animation, so lange die App noch kein Fenster hat
+            var key = KeyOf(el);
+            bool launching = _launching.TryGetValue(key, out var until) && tick < until && el.DataContext is AppItem { IsRunning: false };
+            if (!launching) _launching.Remove(key);
+            if (launching || fx.LY < 0 || fx.LV != 0)
+            {
+                if (launching && fx.LY >= 0 && fx.LV == 0) fx.LV = -340; // nächster Sprung
+                fx.LV += 2300 * dt;
+                fx.LY += fx.LV * dt;
+                if (fx.LY > 0)
+                {
+                    fx.LY = 0;
+                    fx.LV = Math.Abs(fx.LV) < 140 ? 0 : -fx.LV * 0.28;
+                }
+                moving = true;
+            }
+
             fx.S += (fx.TS - fx.S) * k;
             fx.X += (fx.TX - fx.X) * k;
             fx.Glow += (fx.TGlow - fx.Glow) * k * 0.8;
@@ -217,7 +285,7 @@ internal sealed class DockHoverFx
         {
             fx.Scale.ScaleX = fx.Scale.ScaleY = fx.S;
             fx.Move.X = fx.X;
-            fx.Move.Y = fx.Y;
+            fx.Move.Y = fx.Y + fx.LY;
             if (fx.Glow > 0.01)
             {
                 if (fx.Effect == null)

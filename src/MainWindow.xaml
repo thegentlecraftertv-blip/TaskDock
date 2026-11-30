@@ -86,6 +86,21 @@
                     <w:ClockWidget x:Name="ClockW" Margin="4,0,0,0"/>
                 </StackPanel>
 
+                <!-- Download-Stapel -->
+                <Button x:Name="DownloadsButton" DockPanel.Dock="Right" Style="{StaticResource AppButton}" Click="Downloads_Click"
+                        VerticalAlignment="Center" ToolTip="Downloads (Klick: neueste Dateien, Ziehen: woanders ablegen)" Margin="2,0,4,0">
+                    <Grid Width="30" Height="30">
+                        <Border CornerRadius="8" Background="{DynamicResource CardHover}" Margin="4,0,0,4" Opacity="0.55"/>
+                        <Border CornerRadius="8" Background="{DynamicResource CardHover}" Margin="2,2,2,2" Opacity="0.8"/>
+                        <Border CornerRadius="8" Background="{DynamicResource CardBg}" Margin="0,4,4,0" BorderThickness="1"
+                                BorderBrush="{DynamicResource CardBorder}">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE896;" FontSize="13" Foreground="{DynamicResource Accent}"/>
+                        </Border>
+                    </Grid>
+                </Button>
+                <Border DockPanel.Dock="Right" Width="1" Height="26" Margin="6,0,4,0" Background="{DynamicResource DockDivider}"
+                        VerticalAlignment="Center" Visibility="{Binding Visibility, ElementName=DownloadsButton}"/>
+
                 <Grid x:Name="AppsArea" AllowDrop="True" Background="Transparent"
                       DragOver="Apps_DragOver" Drop="Apps_Drop" DragLeave="Apps_DragLeave">
                 <!-- App-Leiste: kein Abschneiden nach oben, damit Symbole beim Drüberfahren über das Dock hinaus wachsen können -->
@@ -107,6 +122,7 @@
                                         PreviewMouseLeftButtonUp="App_PreviewUp" LostMouseCapture="App_LostCapture"
                                         ToolTip="{Binding ToolTipText}">
                                     <Grid Width="44" Height="44">
+                                        <Border Width="38" Height="38" CornerRadius="11" Background="{Binding TileBrush}"/>
                                         <Border x:Name="Fallback" Width="28" Height="28" CornerRadius="7" Background="#3A3D46"
                                                 Visibility="Collapsed">
                                             <TextBlock Text="{Binding Initial}" FontWeight="SemiBold" FontSize="14"

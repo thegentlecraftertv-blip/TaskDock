@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using global::Windows.Devices.Bluetooth;
 using global::Windows.Devices.Enumeration;
+using global::Windows.Devices.Enumeration.Pnp;
 using global::Windows.Devices.Radios;
 
 namespace TaskDock.Services;
@@ -16,6 +17,10 @@ public sealed class BtDevice
     /// <summary>Kennung des Bluetooth-Audiotreibers – damit lässt sich per Klick verbinden/trennen.</summary>
     public string? AudioFilterId { get; set; }
     public bool CanConnect => AudioFilterId != null;
+    /// <summary>Gerät (Container) – darüber findet sich der Akkustand.</summary>
+    public string? ContainerId { get; set; }
+    /// <summary>Akkustand in Prozent, falls das Gerät ihn meldet (viele Kopfhörer über "Hands-Free").</summary>
+    public int? Battery { get; set; }
 }
 
 /// <summary>Bluetooth: Funk an/aus, gekoppelte Geräte, Audio-Geräte verbinden/trennen.</summary>
@@ -73,9 +78,10 @@ internal static class BluetoothService
             var audio = withAudio
                 ? await Task.Run(BtAudio.FindFilters) // Name → Audiotreiber
                 : new Dictionary<string, string>();
-            foreach (var info in await DeviceInformation.FindAllAsync(BluetoothDevice.GetDeviceSelectorFromPairingState(true)))
+            foreach (var info in await DeviceInformation.FindAllAsync(BluetoothDevice.GetDeviceSelectorFromPairingState(true),
+                         new[] { ContainerKey }))
             {
-                var dev = new BtDevice { Id = info.Id, Name = info.Name };
+                var dev = new BtDevice { Id = info.Id, Name = info.Name, ContainerId = ContainerOf(info) };
                 try
                 {
                     using var bt = await BluetoothDevice.FromIdAsync(info.Id);
@@ -90,10 +96,11 @@ internal static class BluetoothService
                 if (dev.AudioFilterId != null && dev.Kind == "other") dev.Kind = "audio";
                 result.Add(dev);
             }
-            foreach (var info in await DeviceInformation.FindAllAsync(BluetoothLEDevice.GetDeviceSelectorFromPairingState(true)))
+            foreach (var info in await DeviceInformation.FindAllAsync(BluetoothLEDevice.GetDeviceSelectorFromPairingState(true),
+                         new[] { ContainerKey }))
             {
                 if (result.Any(d => d.Name == info.Name)) continue;
-                var dev = new BtDevice { Id = info.Id, Name = info.Name, IsLowEnergy = true };
+                var dev = new BtDevice { Id = info.Id, Name = info.Name, IsLowEnergy = true, ContainerId = ContainerOf(info) };
                 try
                 {
                     using var le = await BluetoothLEDevice.FromIdAsync(info.Id);
@@ -108,7 +115,44 @@ internal static class BluetoothService
             }
         }
         catch (Exception ex) { Log.Error("Bluetooth-Geräte", ex); }
+        if (result.Any(d => d.IsConnected)) await AddBatteryAsync(result);
         return result.OrderByDescending(d => d.IsConnected).ThenByDescending(d => d.CanConnect).ThenBy(d => d.Name).ToList();
+    }
+
+    // ---------------------------------------------------------------- Akku
+
+    private const string ContainerKey = "System.Devices.Aep.ContainerId";
+    private const string BatteryKey = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2"; // DEVPKEY_Bluetooth_Battery
+
+    private static string? ContainerOf(DeviceInformation info) =>
+        info.Properties.TryGetValue(ContainerKey, out var v) && v is Guid g ? g.ToString() : null;
+
+    /// <summary>
+    /// Akkustand der verbundenen Geräte. Windows hängt ihn an einen Unterknoten des Geräts (bei Kopfhörern meist
+    /// "… Hands-Free AG"); zugeordnet wird über die Container-Kennung, sonst über den Namensanfang.
+    /// </summary>
+    private static async Task AddBatteryAsync(List<BtDevice> devices)
+    {
+        try
+        {
+            var nodes = await PnpObject.FindAllAsync(PnpObjectType.Device,
+                new[] { BatteryKey, "System.Devices.ContainerId", "System.ItemNameDisplay" },
+                // "Hands-Free AG"-Knoten der Kopfhörer stehen in der Klasse "System", andere in "Bluetooth"
+                "System.Devices.ClassGuid:=\"{4d36e97d-e325-11ce-bfc1-08002be10318}\" OR System.Devices.ClassGuid:=\"{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}\"");
+            foreach (var node in nodes)
+            {
+                if (!node.Properties.TryGetValue(BatteryKey, out var raw) || raw == null) continue;
+                int level;
+                try { level = Convert.ToInt32(raw); } catch { continue; }
+                if (level is < 0 or > 100) continue;
+                string? container = node.Properties.TryGetValue("System.Devices.ContainerId", out var c) && c is Guid g ? g.ToString() : null;
+                string name = node.Properties.TryGetValue("System.ItemNameDisplay", out var n) ? n as string ?? "" : "";
+                var dev = devices.FirstOrDefault(d => container != null && string.Equals(d.ContainerId, container, StringComparison.OrdinalIgnoreCase))
+                          ?? devices.FirstOrDefault(d => d.Name.Length > 2 && name.StartsWith(d.Name, StringComparison.OrdinalIgnoreCase));
+                if (dev != null && dev.IsConnected) dev.Battery = level;
+            }
+        }
+        catch (Exception ex) { Log.Error("Bluetooth-Akku", ex); }
     }
 
     public static Task<bool> IsConnectedAsync(BtDevice device) => Task.Run(() => IsConnectedCoreAsync(device));

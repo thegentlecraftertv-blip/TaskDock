@@ -19,7 +19,22 @@ internal static class DockStyles
         ("light", "Hell"),
         ("neon", "Neon"),
         ("cover", "Cover-Farben"),
+        ("auto", "Automatisch (hell/dunkel wie Windows)"),
     };
+
+    /// <summary>Windows steht auf "Hell" für Apps?</summary>
+    public static bool WindowsIsLight()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int v && v != 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>"auto" wird zu "light" oder "standard", je nach Windows-Modus.</summary>
+    public static string Resolve(string? id) => id == "auto" ? (WindowsIsLight() ? "light" : "standard") : id ?? "standard";
 
     /// <summary>Alle Farben, die ein Stil überschreiben darf (Standardwerte stehen in Themes/Dark.xaml).</summary>
     private static readonly string[] Keys =
@@ -41,7 +56,7 @@ internal static class DockStyles
     public static Look Get(string? id)
     {
         var look = new Look();
-        switch (id)
+        switch (Resolve(id))
         {
             case "glass":
                 look.Background = Gradient("#8C1E1F26", "#73121318", vertical: true);

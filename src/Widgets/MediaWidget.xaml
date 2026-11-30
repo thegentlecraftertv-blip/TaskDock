@@ -1,26 +1,40 @@
 ﻿<UserControl x:Class="TaskDock.Widgets.MediaWidget"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Border x:Name="Root" Style="{StaticResource Card}" Padding="5,0,5,0" Visibility="Collapsed">
+    <Border x:Name="Root" Style="{StaticResource Card}" Padding="5,0,5,0" Visibility="Collapsed" MouseWheel="Root_MouseWheel">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Border Width="32" Height="32" CornerRadius="7" Background="{DynamicResource CardHover}" Cursor="Hand"
-                    MouseLeftButtonUp="OpenApp_Click" ToolTip="Klicken: Musik-App öffnen">
+            <Border x:Name="ArtFrame" Width="32" Height="32" CornerRadius="7" Background="{DynamicResource CardHover}" Cursor="Hand"
+                    MouseLeftButtonUp="OpenApp_Click" ToolTip="Klicken: Musik-App öffnen · Mausrad: Lautstärke der App"
+                    RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="ArtFlip"/>
+                </Border.RenderTransform>
                 <Grid>
                     <TextBlock x:Name="ArtPlaceholder" Style="{StaticResource Glyph}" Text="&#xE8D6;" FontSize="15"
                                Foreground="{DynamicResource TextSecondary}"/>
                     <Border x:Name="Art" CornerRadius="7"/>
                 </Grid>
             </Border>
-            <StackPanel Margin="9,0,6,0" VerticalAlignment="Center" Width="128">
+            <StackPanel x:Name="TextArea" Margin="9,0,6,0" VerticalAlignment="Center" Width="128">
+                <StackPanel.RenderTransform>
+                    <TranslateTransform x:Name="TextSlide"/>
+                </StackPanel.RenderTransform>
                 <StackPanel Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OpenApp_Click">
-                    <TextBlock x:Name="TitleText" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <!-- Titel: zu lange Titel laufen langsam durch (Laufschrift) -->
+                    <Canvas x:Name="TitleClip" Height="16" ClipToBounds="True">
+                        <TextBlock x:Name="TitleText" FontSize="12" FontWeight="SemiBold">
+                            <TextBlock.RenderTransform>
+                                <TranslateTransform x:Name="TitleScroll"/>
+                            </TextBlock.RenderTransform>
+                        </TextBlock>
+                    </Canvas>
                     <TextBlock x:Name="ArtistText" FontSize="11" Foreground="{DynamicResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
                 <!-- Fortschritt des Songs (Klick = an die Stelle springen, falls die App das erlaubt) -->
                 <Grid x:Name="ProgressArea" Height="7" Margin="0,1,0,0" Background="Transparent" Visibility="Collapsed"
                       MouseLeftButtonDown="Progress_MouseLeftButtonDown">
                     <Border Height="3" CornerRadius="1.5" Background="{DynamicResource BarTrack}" VerticalAlignment="Center"/>
-                    <Border x:Name="ProgressFill" Height="3" CornerRadius="1.5" Background="{DynamicResource TextPrimary}" Width="0"
+                    <Border x:Name="ProgressFill" Height="3" CornerRadius="1.5" Background="{DynamicResource Accent}" Width="0"
                             HorizontalAlignment="Left" VerticalAlignment="Center"/>
                 </Grid>
             </StackPanel>

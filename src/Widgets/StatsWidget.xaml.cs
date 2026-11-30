@@ -87,8 +87,71 @@ public partial class StatsWidget : UserControl
                 tip += $"\nGrafikspeicher: {gpu.VramUsedGb:0.0} von {gpu.VramTotalGb:0} GB belegt";
             }
         }
+        bool showNet = _showNet && !_compact;
+        var netVis = showNet ? Visibility.Visible : Visibility.Collapsed;
+        NetDown.Visibility = NetUp.Visibility = netVis;
+        NetGap.Width = new GridLength(showNet ? 12 : 0);
+        if (ReadNet() is (double down, double up))
+        {
+            DownText.Text = Rate(down);
+            UpText.Text = Rate(up);
+            tip += $"\nNetzwerk: ↓ {Rate(down)} · ↑ {Rate(up)}";
+        }
         ToolTip = tip;
     }
+
+    /// <summary>Netzwerk-Tempo im Dock anzeigen (Einstellung).</summary>
+    public bool ShowNet
+    {
+        get => _showNet;
+        set
+        {
+            if (_showNet == value) return;
+            _showNet = value;
+            Update();
+        }
+    }
+    private bool _showNet = true;
+
+    private long _prevRx = -1, _prevTx;
+    private DateTime _prevNetAt;
+
+    /// <summary>Bytes pro Sekunde (empfangen, gesendet) über alle aktiven Netzwerkadapter seit dem letzten Aufruf.</summary>
+    private (double, double)? ReadNet()
+    {
+        try
+        {
+            long rx = 0, tx = 0;
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                if (nic.NetworkInterfaceType is System.Net.NetworkInformation.NetworkInterfaceType.Loopback
+                    or System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                var s = nic.GetIPStatistics();
+                rx += s.BytesReceived;
+                tx += s.BytesSent;
+            }
+            var now = DateTime.UtcNow;
+            (double, double)? result = null;
+            if (_prevRx >= 0)
+            {
+                double sec = Math.Max(0.2, (now - _prevNetAt).TotalSeconds);
+                result = (Math.Max(0, rx - _prevRx) / sec, Math.Max(0, tx - _prevTx) / sec);
+            }
+            _prevRx = rx;
+            _prevTx = tx;
+            _prevNetAt = now;
+            return result;
+        }
+        catch { return null; }
+    }
+
+    private static string Rate(double bytesPerSecond) => bytesPerSecond switch
+    {
+        >= 1024 * 1024 => $"{bytesPerSecond / 1024 / 1024:0.0} MB/s",
+        >= 1024 => $"{bytesPerSecond / 1024:0} KB/s",
+        _ => $"{bytesPerSecond:0} B/s",
+    };
 
     private static void SetBar(Border fill, TextBlock text, double value, Brush normal)
     {

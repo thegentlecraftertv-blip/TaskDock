@@ -15,6 +15,8 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="36"/>
+                <ColumnDefinition x:Name="NetGap" Width="12"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
             <TextBlock Text="CPU" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondary}"
@@ -51,6 +53,18 @@
             </Border>
             <TextBlock x:Name="VramText" Grid.Row="1" Grid.Column="6" FontSize="11" Text="–" HorizontalAlignment="Right"
                        VerticalAlignment="Center" Margin="0,3,0,0"/>
+
+            <!-- Netzwerk-Tempo -->
+            <StackPanel x:Name="NetDown" Grid.Column="8" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE74B;" FontSize="10" Foreground="{DynamicResource TextSecondary}"
+                           VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBlock x:Name="DownText" FontSize="11" Text="–" MinWidth="58" Typography.NumeralAlignment="Tabular"/>
+            </StackPanel>
+            <StackPanel x:Name="NetUp" Grid.Row="1" Grid.Column="8" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE74A;" FontSize="10" Foreground="{DynamicResource TextSecondary}"
+                           VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBlock x:Name="UpText" FontSize="11" Text="–" MinWidth="58" Typography.NumeralAlignment="Tabular"/>
+            </StackPanel>
         </Grid>
     </Border>
 </UserControl>

@@ -158,6 +158,20 @@ public sealed class Settings
     public bool ShowSound { get; set; } = true;
     public bool ShowFocus { get; set; } = true;
     public bool ShowPreviews { get; set; } = true;
+    /// <summary>Einheitliche, abgerundete Kachel hinter jedem App-Symbol.</summary>
+    public bool IconTiles { get; set; } = true;
+    /// <summary>Akzentfarbe (Leuchtpunkte, Schalter …) weich aus dem aktuellen Album-Cover – in jedem Dock-Stil.</summary>
+    public bool CoverAccent { get; set; } = true;
+    /// <summary>Symbole gleiten beim Öffnen/Schließen von Apps, gestartete Apps hüpfen bis zum ersten Fenster.</summary>
+    public bool AppAnimations { get; set; } = true;
+    /// <summary>Dynamic Island: kurze Ereignis-Pille über dem Dock.</summary>
+    public bool ShowIsland { get; set; } = true;
+    /// <summary>Neuer Song erscheint kurz in der Dynamic Island.</summary>
+    public bool IslandSongs { get; set; } = true;
+    /// <summary>Download-Stapel im Dock.</summary>
+    public bool ShowDownloads { get; set; } = true;
+    /// <summary>Netzwerk-Tempo (Down/Up) im Systemmonitor.</summary>
+    public bool ShowNetSpeed { get; set; } = true;
     /// <summary>Eigenes Dock auch auf weiteren Bildschirmen.</summary>
     public bool SecondaryDocks { get; set; } = true;
     /// <summary>Live-Hintergrund auch auf weiteren Bildschirmen.</summary>

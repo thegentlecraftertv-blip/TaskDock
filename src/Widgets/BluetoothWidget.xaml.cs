@@ -21,7 +21,9 @@ public sealed class BtRow : INotifyPropertyChanged
     public string Status { get; set; } = "";
     public string Action { get; set; } = "";
 
-    public string Glyph => Device.Kind switch
+    public string Glyph => GlyphFor(Device.Kind);
+
+    public static string GlyphFor(string kind) => kind switch
     {
         "headset" => "",   // Kopfhörer
         "audio" => "",     // Lautsprecher
@@ -103,6 +105,7 @@ public partial class BluetoothWidget : UserControl
         }
         Visibility = Visibility.Visible;
         var connected = devices.Where(d => d.IsConnected).ToList();
+        AnnounceChanges(connected);
 
         if (_radioOn == false)
         {
@@ -115,9 +118,11 @@ public partial class BluetoothWidget : UserControl
         {
             Glyph.Foreground = AccentBrush;
             Glyph.Opacity = 1;
-            StateText.Text = connected[0].Name + (connected.Count > 1 ? $" +{connected.Count - 1}" : "");
+            StateText.Text = (connected[0].Battery is int b ? $"{b} % · " : "") + connected[0].Name
+                             + (connected.Count > 1 ? $" +{connected.Count - 1}" : "");
             StateText.Visibility = Visibility.Visible;
-            Root.ToolTip = "Verbunden:\n" + string.Join("\n", connected.Select(d => "• " + d.Name)) + "\nKlicken für alle Geräte";
+            Root.ToolTip = "Verbunden:\n" + string.Join("\n", connected.Select(d => "• " + d.Name + BatteryText(d)))
+                           + "\nKlicken für alle Geräte";
         }
         else
         {
@@ -126,6 +131,34 @@ public partial class BluetoothWidget : UserControl
             StateText.Visibility = Visibility.Collapsed;
             Root.ToolTip = "Bluetooth an – nichts verbunden\nKlicken für alle Geräte";
         }
+    }
+
+    private static string BatteryText(BtDevice d) => d.Battery is int b ? $" · Akku {b} %" : "";
+
+    private Dictionary<string, BtDevice>? _lastConnected;
+    private readonly HashSet<string> _lowWarned = new();
+
+    /// <summary>Verbunden/getrennt und schwacher Akku kurz in der Dynamic Island melden.</summary>
+    private void AnnounceChanges(List<BtDevice> connected)
+    {
+        var now = connected.GroupBy(d => d.Name).ToDictionary(g => g.Key, g => g.First());
+        if (_lastConnected != null)
+        {
+            foreach (var (name, d) in now)
+            {
+                if (!_lastConnected.ContainsKey(name))
+                    Island.Show(BtRow.GlyphFor(d.Kind), name, "Verbunden" + BatteryText(d), d.Battery / 100.0, key: "bt");
+                else if (d.Battery is int b && b <= 15 && _lowWarned.Add(name))
+                    Island.Show("", name, $"Akku fast leer – {b} %", b / 100.0, key: "bt");
+            }
+            foreach (var (name, d) in _lastConnected)
+                if (!now.ContainsKey(name))
+                {
+                    _lowWarned.Remove(name);
+                    Island.Show(BtRow.GlyphFor(d.Kind), name, "Getrennt", key: "bt");
+                }
+        }
+        _lastConnected = now;
     }
 
     private void UpdateFlyout(List<BtDevice> devices, bool withActions)
@@ -139,7 +172,7 @@ public partial class BluetoothWidget : UserControl
         {
             _rows.Add(new BtRow(d)
             {
-                Status = d.IsConnected ? "Verbunden" : "Nicht verbunden",
+                Status = d.IsConnected ? "Verbunden" + BatteryText(d) : "Nicht verbunden",
                 Action = withActions && d.CanConnect ? (d.IsConnected ? "Trennen" : "Verbinden") : "",
             });
         }

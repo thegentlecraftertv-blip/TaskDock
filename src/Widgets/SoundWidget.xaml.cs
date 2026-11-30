@@ -173,6 +173,9 @@ public partial class SoundWidget : UserControl
         CoreAudio.Change(e.Delta > 0 ? 0.02f : -0.02f);
         UpdateMaster();
         e.Handled = true;
+        if (CoreAudio.Get() is { } now)
+            Island.Show(now.Muted || now.Level <= 0.001 ? "" : now.Level < 0.34 ? "" : now.Level < 0.67 ? "" : "",
+                "Lautstärke", now.Muted ? "Stumm" : $"{Math.Round(now.Level * 100):0} %", now.Level, key: "volume", seconds: 1.6);
     }
 
     private void Root_MouseUp(object sender, MouseButtonEventArgs e)

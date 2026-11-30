@@ -138,6 +138,12 @@ public partial class FocusWidget : UserControl
         if (announce)
         {
             PlaySound();
+            // Mit Dynamic Island dort melden, sonst als Hinweis über dem Widget
+            if (Island.Show(_phase == Phase.Break ? "" : "", _phase == Phase.Break ? "Pause! ☕" : "Weiter geht's! 🎯",
+                    _phase == Phase.Break ? $"Fokus geschafft – {(int)_remaining.TotalMinutes} Minuten Pause"
+                                          : $"Pause vorbei – {(int)_remaining.TotalMinutes} Minuten Fokus",
+                    key: "focus", seconds: 4))
+                return;
             ToastTitle.Text = _phase == Phase.Break ? "Pause! ☕" : "Weiter geht's! 🎯";
             ToastText.Text = _phase == Phase.Break
                 ? $"Fokus geschafft – jetzt {(int)_remaining.TotalMinutes} Minuten Pause."

@@ -62,7 +62,7 @@ internal sealed class SettingsWindow : Window
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
-        int dark = _s.DockStyle == "light" ? 0 : 1;
+        int dark = DockStyles.Resolve(_s.DockStyle) == "light" ? 0 : 1;
         Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
     }
 
@@ -86,6 +86,17 @@ internal sealed class SettingsWindow : Window
             () => _s.DockAutoHide, v => _dock.SetAutoHide(v));
         Toggle("Fenstervorschau beim Drüberfahren", "Live-Bild der offenen Fenster über dem App-Symbol.",
             () => _s.ShowPreviews, v => _dock.SetPreviews(v));
+        Toggle("Einheitliche Symbol-Kacheln", "Jedes App-Symbol sitzt auf einer abgerundeten Kachel in seiner Farbe.",
+            () => _s.IconTiles, v => _dock.SetExtra(() => _s.IconTiles = v));
+        Toggle("Akzentfarbe aus dem Album-Cover", "Leuchtpunkte, Schalter und Fortschritt nehmen weich die Farbe des laufenden Songs an.",
+            () => _s.CoverAccent, v => _dock.SetExtra(() => _s.CoverAccent = v));
+        Toggle("Symbole gleiten und hüpfen", "Beim Öffnen/Schließen von Apps rücken die Symbole weich nach; gestartete Apps hüpfen, bis ihr Fenster da ist.",
+            () => _s.AppAnimations, v => _dock.SetExtra(() => _s.AppAnimations = v));
+        Toggle("Dynamic Island", "Kleine Pille über dem Dock für Lautstärke (Mausrad), Bluetooth, Timer und neue Songs.",
+            () => _s.ShowIsland, v => _dock.SetExtra(() => _s.ShowIsland = v));
+        Toggle("Neuer Song in der Dynamic Island", null, () => _s.IslandSongs, v => _dock.SetExtra(() => _s.IslandSongs = v));
+        Toggle("Download-Stapel", "Ordner-Symbol im Dock: Klick fächert die neuesten Downloads auf.",
+            () => _s.ShowDownloads, v => _dock.SetExtra(() => _s.ShowDownloads = v));
         Toggle("Dock auch auf weiteren Bildschirmen", "Zeigt dort die Apps, deren Fenster auf diesem Bildschirm liegen.",
             () => _s.SecondaryDocks, v => _dock.SetSecondaryDocks(v));
         Toggle("Windows-Taskleiste ausblenden", "Das Dock ersetzt die Taskleiste.",
@@ -103,6 +114,7 @@ internal sealed class SettingsWindow : Window
         Toggle("Fokus-Timer", null, () => _s.ShowFocus, v => SetWidget(() => _s.ShowFocus = v));
         Toggle("Wetter", null, () => _s.ShowWeather, v => SetWidget(() => _s.ShowWeather = v));
         Toggle("CPU, RAM & GPU", null, () => _s.ShowStats, v => SetWidget(() => _s.ShowStats = v));
+        Toggle("Netzwerk-Tempo im Systemmonitor", "Down- und Upload pro Sekunde.", () => _s.ShowNetSpeed, v => _dock.SetExtra(() => _s.ShowNetSpeed = v));
         Toggle("Bluetooth", null, () => _s.ShowBluetooth, v => SetWidget(() => _s.ShowBluetooth = v));
         Toggle("Ton & Lautstärkemixer", null, () => _s.ShowSound, v => SetWidget(() => _s.ShowSound = v));
         Toggle("Netzwerk & Akku", null, () => _s.ShowSystem, v => SetWidget(() => _s.ShowSystem = v));
@@ -171,6 +183,7 @@ internal sealed class SettingsWindow : Window
             id => { _s.SearchHotkey = id; _s.Save(); _dock.RegisterSearchHotkey(); UpdateHotkeyStatus(); });
         _hotkeyStatus = Hint("");
         UpdateHotkeyStatus();
+        Hint("Rechner: Einfach eine Rechnung tippen (z. B. 12*7, (3+4)^2, 20 % von 85) – Enter kopiert das Ergebnis.");
         var history = Row("Suchverlauf", "Häufig geöffnete Treffer stehen weiter oben.");
         history.Children.Add(Button("Löschen", () => { _s.SearchUsage.Clear(); _s.Save(); return Task.CompletedTask; }));
 

@@ -130,6 +130,19 @@ public partial class MainWindow : Window
         _autoHideTimer.Tick += (_, _) => AutoHideTick();
         _edgeTimer.Tick += (_, _) => EdgeTick();
         SetupAppsArea();
+        SetupIsland();
+        ApplyExtras();
+        // Stil "Automatisch": Windows wechselt zwischen hell und dunkel
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
+        {
+            if (e.Category != Microsoft.Win32.UserPreferenceCategory.General || _settings.DockStyle != "auto") return;
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (DockStyles.Resolve("auto") == _resolvedStyle) return;
+                ApplyDockStyle();
+                _settingsWindow?.ApplyTitleBar();
+            });
+        };
         AppsScroller.SizeChanged += (_, _) => ScheduleCompactCheck();
         AppsList.SizeChanged += (_, _) => ScheduleCompactCheck();
     }
@@ -360,6 +373,7 @@ public partial class MainWindow : Window
     // ------------------------------------------------------------------ Dock-Stil
 
     private DockStyles.Look _look = new();
+    private string _resolvedStyle = "standard";
     private LinearGradientBrush? _coverBg;
     private SolidColorBrush? _coverAccent;
 
@@ -369,6 +383,7 @@ public partial class MainWindow : Window
     private void ApplyDockStyle()
     {
         _look = DockStyles.Get(_settings.DockStyle);
+        _resolvedStyle = DockStyles.Resolve(_settings.DockStyle);
         if (_settings.DockStyle == "cover")
         {
             _coverBg ??= new LinearGradientBrush(Color.FromArgb(0xF2, 0x2A, 0x1E, 0x46), Color.FromArgb(0xF2, 0x10, 0x26, 0x3A),
@@ -418,7 +433,12 @@ public partial class MainWindow : Window
     /// <summary>Stil "Cover-Farben": Leiste und Akzent weich in die Farben des Album-Covers einfärben.</summary>
     private void UpdateCoverColors()
     {
-        if (_settings.DockStyle != "cover" || _coverBg == null || _coverAccent == null) return;
+        if (_settings.DockStyle != "cover")
+        {
+            UpdateCoverAccent();
+            return;
+        }
+        if (_coverBg == null || _coverAccent == null) return;
         var palette = Palette.FromImage(MediaService.Instance.Cover);
         if (palette.Length == 0) return;
         var a = palette[0];
@@ -438,6 +458,159 @@ public partial class MainWindow : Window
         Application.Current.Resources["Accent"] = accent;
         Application.Current.Resources["IndicatorActive"] = accent;
         foreach (var app in _apps) app.NotifyChanged();
+    }
+
+    // ------------------------------------------------------------------ Akzent aus dem Cover (alle Stile)
+
+    private readonly DispatcherTimer _accentFade = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    private Color _accentFrom, _accentTo;
+    private int _accentStep;
+    private const int AccentSteps = 16;
+
+    /// <summary>
+    /// Akzentfarbe (Leuchtpunkte, Schalter, Fortschritt) weich in die kräftigste Farbe des Album-Covers überblenden.
+    /// Ohne Song oder ausgeschaltet gilt wieder die Farbe des Dock-Stils.
+    /// </summary>
+    private void UpdateCoverAccent()
+    {
+        var res = Application.Current.Resources;
+        var styleAccent = _look.Resources.TryGetValue("Accent", out var b) && b is SolidColorBrush sb ? sb.Color : DefaultAccent;
+        Color target;
+        var cover = MediaService.Instance.HasTrack ? MediaService.Instance.Cover : null;
+        if (!_settings.CoverAccent || _settings.DockStyle == "neon" || cover == null)
+        {
+            if (!_coverAccentActive) return;
+            target = styleAccent;
+            _coverAccentActive = false;
+        }
+        else
+        {
+            var palette = Palette.FromImage(cover, 6);
+            if (palette.Length == 0) return;
+            // die kräftigste (gesättigtste) Farbe, nicht einfach die häufigste
+            var vivid = palette.OrderByDescending(Saturation).First();
+            if (Saturation(vivid) < 0.18) vivid = styleAccent; // graues Cover: Stilfarbe behalten
+            bool light = DockStyles.Resolve(_settings.DockStyle) == "light";
+            target = light ? Shade(vivid, 0.55) : Tint(vivid, 0.35);
+            _coverAccentActive = true;
+        }
+        _accentFrom = res["Accent"] is SolidColorBrush now ? now.Color : styleAccent;
+        _accentTo = target;
+        _accentStep = 0;
+        if (!_accentFade.IsEnabled)
+        {
+            _accentFade.Tick -= AccentFadeTick;
+            _accentFade.Tick += AccentFadeTick;
+            _accentFade.Start();
+        }
+    }
+
+    private bool _coverAccentActive;
+    private static readonly Color DefaultAccent = Color.FromRgb(0x60, 0xCD, 0xFF);
+
+    private void AccentFadeTick(object? sender, EventArgs e)
+    {
+        _accentStep++;
+        double t = Math.Min(1, _accentStep / (double)AccentSteps);
+        t = 1 - Math.Pow(1 - t, 3); // weich auslaufen
+        var c = Color.FromRgb(Lerp(_accentFrom.R, _accentTo.R, t), Lerp(_accentFrom.G, _accentTo.G, t), Lerp(_accentFrom.B, _accentTo.B, t));
+        var brush = new SolidColorBrush(c);
+        brush.Freeze();
+        Application.Current.Resources["Accent"] = brush;
+        Application.Current.Resources["IndicatorActive"] = brush;
+        if (_accentStep % 4 == 0 || _accentStep >= AccentSteps)
+        {
+            foreach (var app in _apps) app.NotifyChanged();
+            UpdateSecondaryApps();
+        }
+        if (_accentStep >= AccentSteps) _accentFade.Stop();
+    }
+
+    private static byte Lerp(byte a, byte b, double t) => (byte)Math.Round(a + (b - a) * t);
+    private static Color Tint(Color c, double f) => Color.FromRgb((byte)(c.R + (255 - c.R) * f), (byte)(c.G + (255 - c.G) * f), (byte)(c.B + (255 - c.B) * f));
+    private static Color Shade(Color c, double f) => Color.FromRgb((byte)(c.R * f), (byte)(c.G * f), (byte)(c.B * f));
+
+    private static double Saturation(Color c)
+    {
+        double max = Math.Max(c.R, Math.Max(c.G, c.B)) / 255.0, min = Math.Min(c.R, Math.Min(c.G, c.B)) / 255.0;
+        return max <= 0 ? 0 : (max - min) / max * Math.Min(1, max * 1.6); // sehr dunkle Farben zählen weniger
+    }
+
+    // ------------------------------------------------------------------ Extras (Kacheln, Island, Downloads …)
+
+    /// <summary>Eine der Extra-Einstellungen ändern, speichern und anwenden.</summary>
+    internal void SetExtra(Action change)
+    {
+        change();
+        _settings.Save();
+        ApplyExtras();
+    }
+
+    private IslandWindow? _island;
+    private string? _lastSongKey;
+    private DownloadStack? _downloads;
+
+    private void Downloads_Click(object sender, RoutedEventArgs e)
+    {
+        _downloads ??= new DownloadStack(DownloadsButton, () => IsTop);
+        _downloads.Toggle();
+    }
+
+    private void ApplyExtras()
+    {
+        AppItem.TilesEnabled = _settings.IconTiles;
+        foreach (var app in _apps) app.NotifyChanged();
+        UpdateSecondaryApps();
+        if (_hoverFx != null) _hoverFx.AppAnimations = _settings.AppAnimations;
+        foreach (var d in _secondary) d.AppAnimations = _settings.AppAnimations;
+        StatsW.ShowNet = _settings.ShowNetSpeed;
+        DownloadsButton.Visibility = _settings.ShowDownloads ? Visibility.Visible : Visibility.Collapsed;
+        if (!_settings.ShowIsland) _island?.HideNow();
+        UpdateCoverAccent();
+    }
+
+    private void SetupIsland()
+    {
+        Island.Sink = m =>
+        {
+            if (!_settings.ShowIsland || _cleanedUp || _snapshotPath != null) return false;
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.InvokeAsync(() => Island.Sink?.Invoke(m));
+                return true;
+            }
+            if (_fullscreenHidden && !_peeking) return true; // im Spiel nicht stören (gilt als erledigt)
+            _island ??= new IslandWindow();
+            var monitor = Win32.GetPrimaryMonitor(out _);
+            Rect anchor = IsVisible && !_autoHidden && ScreenRect(DockBg) is Rect r
+                ? r
+                : IsTop ? new Rect(monitor.Left, monitor.Top, monitor.Width, 0) : new Rect(monitor.Left, monitor.Bottom, monitor.Width, 0);
+            _island.ShowMessage(m, anchor, _scale, IsTop);
+            return true;
+        };
+        MediaService.Instance.TrackChanged += () => Dispatcher.InvokeAsync(AnnounceSong);
+    }
+
+    /// <summary>Neuer Song: Cover, Titel und Interpret kurz in der Island (nicht beim Start, nicht doppelt).</summary>
+    private void AnnounceSong()
+    {
+        var m = MediaService.Instance;
+        if (!m.HasTrack) return;
+        var key = m.Title + "|" + m.Artist;
+        if (_lastSongKey == null || !_settings.IslandSongs)
+        {
+            _lastSongKey = key;
+            return;
+        }
+        if (key == _lastSongKey)
+        {
+            // Cover kam erst nach dem Titel: in der offenen Pille nachreichen
+            if (m.Cover != null && _island?.IsShowing("song") == true)
+                Island.Show("", m.Title, m.Artist, image: m.Cover, key: "song", seconds: 3);
+            return;
+        }
+        _lastSongKey = key;
+        Island.Show("", m.Title, string.IsNullOrWhiteSpace(m.Artist) ? m.Album : m.Artist, image: m.Cover, key: "song", seconds: 3);
     }
 
     internal void SetDockStyle(string id)
@@ -518,6 +691,7 @@ public partial class MainWindow : Window
         _cleanedUp = true;
         try { _watchTimer.Stop(); _positionDebounce.Stop(); _previewDelay.Stop(); _autoHideTimer.Stop(); _edgeTimer.Stop(); _preview?.Close(); } catch { }
         try { Win32.UnregisterHotKey(_hwnd, SearchHotkeyId); _search?.Close(); _settingsWindow?.Close(); } catch { }
+        try { Island.Sink = null; _island?.Close(); _downloads?.Close(); } catch { }
         try { TrayW.Attach(null); _tray?.Dispose(); _tray = null; } catch { } // Symbole zurück an den Explorer
         try { _desktop?.Shutdown(); } catch { }
         try { foreach (var d in _secondary) d.Close(); _secondary.Clear(); } catch { }
@@ -641,6 +815,7 @@ public partial class MainWindow : Window
         Efficiency.Set(fullscreen);
         if (fullscreen)
         {
+            _island?.HideNow();
             _previewDelay.Stop();
             _preview?.HidePreview();
             Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
@@ -778,6 +953,7 @@ public partial class MainWindow : Window
         var result = pinned.Concat(orderedRunning).ToList();
         foreach (var app in result) app.EndUpdate(foreground);
         Sync(result);
+        Dispatcher.BeginInvoke(() => _hoverFx?.TrackLayout(), DispatcherPriority.Loaded); // Symbole gleiten an neue Plätze
 
         if (_preview?.IsShowing == true)
             _preview.Refresh(_apps.FirstOrDefault(a => a.Key == _preview.AppKey), AnchorOf, IsTop);
@@ -961,6 +1137,8 @@ public partial class MainWindow : Window
         if (windows.Count == 0)
         {
             AppLauncher.Launch(app.LaunchPath, app.ExePath, app.Aumid);
+            _hoverFx?.Launching(app.Key); // hüpft, bis das erste Fenster da ist
+            foreach (var d in _secondary) d.Launching(app.Key);
             return;
         }
 
@@ -1358,6 +1536,7 @@ public partial class MainWindow : Window
                 if (_secondary.Any(d => SameRect(d.Monitor.Bounds, m.Bounds) && d.Monitor.Handle == m.Handle)) continue;
                 var dock = new SecondaryDock(this, m);
                 dock.SetHoverMode(_settings.DockHoverEffect ?? "lupe");
+                dock.AppAnimations = _settings.AppAnimations;
                 _secondary.Add(dock);
                 dock.Show();
                 Log.Write($"Dock auf weiterem Bildschirm {m.Bounds}");
@@ -1720,6 +1899,14 @@ public partial class MainWindow : Window
         var autoHide = new MenuItem { Header = "Automatisch ausblenden", IsCheckable = true, IsChecked = _settings.DockAutoHide };
         autoHide.Click += (_, _) => SetAutoHide(autoHide.IsChecked);
         styleItem.Items.Add(autoHide);
+        styleItem.Items.Add(new Separator());
+        styleItem.Items.Add(Toggle("Einheitliche Symbol-Kacheln", _settings.IconTiles, v => SetExtra(() => _settings.IconTiles = v)));
+        styleItem.Items.Add(Toggle("Akzentfarbe aus dem Album-Cover", _settings.CoverAccent, v => SetExtra(() => _settings.CoverAccent = v)));
+        styleItem.Items.Add(Toggle("Symbole gleiten und hüpfen", _settings.AppAnimations, v => SetExtra(() => _settings.AppAnimations = v)));
+        styleItem.Items.Add(Toggle("Dynamic Island", _settings.ShowIsland, v => SetExtra(() => _settings.ShowIsland = v)));
+        styleItem.Items.Add(Toggle("Neuer Song in der Dynamic Island", _settings.IslandSongs, v => SetExtra(() => _settings.IslandSongs = v)));
+        styleItem.Items.Add(Toggle("Download-Stapel", _settings.ShowDownloads, v => SetExtra(() => _settings.ShowDownloads = v)));
+        styleItem.Items.Add(Toggle("Netzwerk-Tempo", _settings.ShowNetSpeed, v => SetExtra(() => _settings.ShowNetSpeed = v)));
         menu.Items.Add(styleItem);
 
         menu.Items.Add(new Separator());

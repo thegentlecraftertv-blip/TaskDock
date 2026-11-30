@@ -353,21 +353,139 @@ internal sealed class SearchIndex
         return 0;
     }
 
-    private static readonly Regex MathPattern = new(@"^[\d\s.,+\-*/()%]+$", RegexOptions.Compiled);
+    private static readonly Regex PercentOf = new(@"^\s*(.+?)\s*%\s*(von|of)\s+(.+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+    /// <summary>
+    /// Rechner der Schnellsuche: + − * / ^, Klammern, x/× als Mal, ÷, "20 %" (= 0,2), "20 % von 85",
+    /// wurzel(…)/sqrt(…), pi. Nur wenn wirklich gerechnet wird (Operator oder Funktion), sonst keine Rechnung.
+    /// </summary>
     internal static bool TryCalculate(string query, out string result)
     {
         result = "";
-        var q = query.Trim().TrimStart('=');
-        if (!MathPattern.IsMatch(q) || !q.Any(c => "+-*/%".Contains(c)) || !q.Any(char.IsDigit)) return false;
+        var q = query.Trim().TrimStart('=').Trim();
+        if (q.Length == 0 || !q.Any(char.IsDigit)) return false;
         try
         {
-            var expr = q.Replace(",", ".");
-            var value = Convert.ToDouble(new DataTable().Compute(expr, ""), CultureInfo.InvariantCulture);
+            double value;
+            var m = PercentOf.Match(q);
+            if (m.Success)
+            {
+                if (!CalcParser.TryEval(m.Groups[1].Value, out var pct) || !CalcParser.TryEval(m.Groups[3].Value, out var of)) return false;
+                value = pct / 100 * of;
+            }
+            else
+            {
+                bool hasOp = q.Any(c => "+-*/%^×÷()".Contains(c)) || Regex.IsMatch(q, @"\d\s*[xX]\s*\d|sqrt|wurzel|\bpi\b", RegexOptions.IgnoreCase);
+                if (!hasOp || q.StartsWith('-') && !q[1..].Any(c => "+-*/%^×÷x(".Contains(c))) return false; // "-5" allein ist keine Rechnung
+                if (!CalcParser.TryEval(q, out value)) return false;
+            }
             if (double.IsNaN(value) || double.IsInfinity(value)) return false;
-            result = Math.Round(value, 10).ToString("0.##########", CultureInfo.CurrentCulture);
+            result = Math.Round(value, 10).ToString("#,0.##########", CultureInfo.CurrentCulture);
             return true;
         }
         catch { return false; }
+    }
+
+    /// <summary>Kleiner Ausdrucks-Parser (rekursiver Abstieg) – rechnet sicher, ohne fremden Code auszuführen.</summary>
+    private sealed class CalcParser
+    {
+        private readonly string _s;
+        private int _i;
+
+        private CalcParser(string s) => _s = s;
+
+        public static bool TryEval(string text, out double value)
+        {
+            value = 0;
+            var s = text.ToLowerInvariant().Replace("×", "*").Replace("÷", "/").Replace(":", "/").Replace("wurzel", "sqrt")
+                .Replace("π", "pi").Replace(" ", "");
+            s = Regex.Replace(s, @"(?<=[\d)])x(?=[\d(.,])", "*");
+            // Zahlen: Komma und Punkt sind Dezimalzeichen
+            s = s.Replace(',', '.');
+            var p = new CalcParser(s);
+            try
+            {
+                value = p.Expr();
+                return p._i == s.Length;
+            }
+            catch { return false; }
+        }
+
+        private char Peek => _i < _s.Length ? _s[_i] : '\0';
+
+        private double Expr()
+        {
+            double v = Term();
+            while (Peek is '+' or '-')
+            {
+                char op = _s[_i++];
+                double r = Term();
+                v = op == '+' ? v + r : v - r;
+            }
+            return v;
+        }
+
+        private double Term()
+        {
+            double v = Power();
+            while (Peek is '*' or '/')
+            {
+                char op = _s[_i++];
+                double r = Power();
+                v = op == '*' ? v * r : v / r;
+            }
+            return v;
+        }
+
+        private double Power()
+        {
+            double b = Unary();
+            if (Peek == '^')
+            {
+                _i++;
+                return Math.Pow(b, Power()); // rechtsassoziativ
+            }
+            return b;
+        }
+
+        private double Unary()
+        {
+            if (Peek == '-') { _i++; return -Unary(); }
+            if (Peek == '+') { _i++; return Unary(); }
+            return Postfix();
+        }
+
+        private double Postfix()
+        {
+            double v = Atom();
+            while (Peek == '%') { _i++; v /= 100; }
+            return v;
+        }
+
+        private double Atom()
+        {
+            if (Peek == '(')
+            {
+                _i++;
+                double v = Expr();
+                if (Peek != ')') throw new FormatException();
+                _i++;
+                return v;
+            }
+            if (_s.AsSpan(_i).StartsWith("sqrt"))
+            {
+                _i += 4;
+                return Math.Sqrt(Atom());
+            }
+            if (_s.AsSpan(_i).StartsWith("pi"))
+            {
+                _i += 2;
+                return Math.PI;
+            }
+            int start = _i;
+            while (char.IsDigit(Peek) || Peek == '.') _i++;
+            if (start == _i) throw new FormatException();
+            return double.Parse(_s.AsSpan(start, _i - start), NumberStyles.Float, CultureInfo.InvariantCulture);
+        }
     }
 }

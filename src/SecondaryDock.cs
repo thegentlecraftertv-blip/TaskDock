@@ -169,6 +169,13 @@ internal sealed class SecondaryDock : Window
         LayoutApps();
     }
 
+    public bool AppAnimations
+    {
+        set => _fx.AppAnimations = value;
+    }
+
+    public void Launching(string appKey) => _fx.Launching(appKey);
+
     public void SetHoverMode(string mode)
     {
         _fx.Leave();
@@ -225,7 +232,8 @@ internal sealed class SecondaryDock : Window
     /// <summary>App-Symbole neu setzen (nur wenn sich etwas geändert hat).</summary>
     public void SetApps(List<AppItem> apps)
     {
-        var sig = string.Join("|", apps.Select(a => $"{a.Key}:{a.IndicatorWidth}:{a.Icon != null}:{string.Join(",", a.Windows.Select(w => w.Hwnd))}"));
+        var sig = AppItem.TilesEnabled + "#" + string.Join("|", apps.Select(a =>
+            $"{a.Key}:{a.IndicatorWidth}:{a.IndicatorBrush}:{a.Icon != null}:{string.Join(",", a.Windows.Select(w => w.Hwnd))}"));
         if (sig == _appsSignature) return;
         _appsSignature = sig;
         _apps.Children.Clear();
@@ -233,6 +241,8 @@ internal sealed class SecondaryDock : Window
         {
             var view = app;
             var grid = new Grid { Width = 44, Height = 44 };
+            if (view.TileBrush is Brush tile)
+                grid.Children.Add(new Border { Width = 38, Height = 38, CornerRadius = new CornerRadius(11), Background = tile });
             if (view.Icon != null)
             {
                 var img = new Image { Source = view.Icon, Width = 28, Height = 28 };
@@ -272,5 +282,6 @@ internal sealed class SecondaryDock : Window
             b.MouseLeave += (_, _) => _main.EndHover();
             _apps.Children.Add(b);
         }
+        Dispatcher.BeginInvoke(_fx.TrackLayout, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 }
