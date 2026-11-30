@@ -128,6 +128,7 @@ public partial class MainWindow : Window
         };
         AppItem.PreviewsEnabled = _settings.ShowPreviews;
         _autoHideTimer.Tick += (_, _) => AutoHideTick();
+        _edgeTimer.Tick += (_, _) => EdgeTick();
         SetupAppsArea();
         AppsScroller.SizeChanged += (_, _) => ScheduleCompactCheck();
         AppsList.SizeChanged += (_, _) => ScheduleCompactCheck();
@@ -515,7 +516,7 @@ public partial class MainWindow : Window
     {
         if (_cleanedUp) return;
         _cleanedUp = true;
-        try { _watchTimer.Stop(); _positionDebounce.Stop(); _previewDelay.Stop(); _autoHideTimer.Stop(); _preview?.Close(); } catch { }
+        try { _watchTimer.Stop(); _positionDebounce.Stop(); _previewDelay.Stop(); _autoHideTimer.Stop(); _edgeTimer.Stop(); _preview?.Close(); } catch { }
         try { Win32.UnregisterHotKey(_hwnd, SearchHotkeyId); _search?.Close(); _settingsWindow?.Close(); } catch { }
         try { TrayW.Attach(null); _tray?.Dispose(); _tray = null; } catch { } // Symbole zurück an den Explorer
         try { _desktop?.Shutdown(); } catch { }
@@ -634,17 +635,69 @@ public partial class MainWindow : Window
         bool fullscreen = IsFullscreenAppInFront();
         if (fullscreen == _fullscreenHidden) return;
         _fullscreenHidden = fullscreen;
+        _peeking = false;
         if (fullscreen)
         {
             _previewDelay.Stop();
             _preview?.HidePreview();
             Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
+            _edgeSince = DateTime.MaxValue;
+            _edgeTimer.Start(); // Dock per Maus am Bildschirmrand hervorholbar
         }
-        else if (!_autoHidden) // automatisch ausgeblendet → bleibt weg, bis die Maus an den Rand kommt
+        else
         {
+            _edgeTimer.Stop();
+            if (!_autoHidden) // automatisch ausgeblendet → bleibt weg, bis die Maus an den Rand kommt
+            {
+                Win32.ShowWindow(_hwnd, Win32.SW_SHOWNA);
+                Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Vollbild: Dock am Rand hervorholen
+
+    private readonly DispatcherTimer _edgeTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
+    private DateTime _edgeSince = DateTime.MaxValue, _peekLeftAt = DateTime.MaxValue;
+    private bool _peeking;
+
+    /// <summary>
+    /// Bei Vollbild-Spielen/-Videos ist das Dock versteckt – und weil es die Windows-Taskleiste ersetzt, gäbe es sonst
+    /// keinen Weg per Maus hinaus. Bleibt die Maus kurz am Bildschirmrand (z. B. im Spielmenü), kommt das Dock über das
+    /// Vollbild; ein Klick auf eine App wechselt dorthin. Verlässt die Maus das Dock, verschwindet es wieder.
+    /// </summary>
+    private void EdgeTick()
+    {
+        if (!_fullscreenHidden || _cleanedUp || !Win32.GetCursorPos(out var p))
+        {
+            _edgeTimer.Stop();
+            return;
+        }
+        var monitor = Win32.GetPrimaryMonitor(out _);
+        bool atEdge = p.X >= monitor.Left && p.X < monitor.Right && (IsTop ? p.Y <= monitor.Top + 1 : p.Y >= monitor.Bottom - 2);
+        var now = DateTime.Now;
+        if (!_peeking)
+        {
+            if (!atEdge) { _edgeSince = DateTime.MaxValue; return; }
+            if (_edgeSince == DateTime.MaxValue) { _edgeSince = now; return; }
+            if ((now - _edgeSince).TotalMilliseconds < 350) return;
+            _peeking = true;
+            _peekLeftAt = DateTime.MaxValue;
             Win32.ShowWindow(_hwnd, Win32.SW_SHOWNA);
             Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+            return;
         }
+        if (atEdge || IsOverOwnWindow(p) || Mouse.Captured != null)
+        {
+            _peekLeftAt = DateTime.MaxValue;
+            return;
+        }
+        if (_peekLeftAt == DateTime.MaxValue) { _peekLeftAt = now; return; }
+        if ((now - _peekLeftAt).TotalMilliseconds < 800) return;
+        _peeking = false;
+        _edgeSince = DateTime.MaxValue;
+        HidePreview();
+        Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
     }
 
     private bool IsFullscreenAppInFront()
