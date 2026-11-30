@@ -32,6 +32,9 @@ internal sealed class DesktopHost
     private int _watchTicks;
     private ResourceDictionary _theme;
     private WallpaperWindow? _wallpaper;
+    private readonly EngineBackdrop _engine = new();
+    private bool _engineMode;
+    private int _engineFlip;
     private IntPtr _wallpaperHost, _iconHost;
     private bool _stopped;
 
@@ -41,8 +44,10 @@ internal sealed class DesktopHost
         _snapshot = snapshot;
         _theme = DeskThemes.Get(settings.DeskStyle);
         MediaService.Instance.TrackChanged += () => DeskThemes.UpdateAurora(Palette.FromImage(MediaService.Instance.Cover));
+        _engine.Changed += RefreshWidgetGlass;
         _watch.Tick += (_, _) =>
         {
+            if (_watchTicks % 3 == 2) CheckEngine(); // alle 3 s reicht: Prozessliste und Fensterbaum sind nicht gratis
             CheckCovered();
             if (++_watchTicks % 20 == 0) ScheduleWallpaperRefresh(); // regelmäßig nachsehen
             // Explorer blendet die Desktop-Symbole beim Umbau des Desktops manchmal wieder ein
@@ -57,7 +62,7 @@ internal sealed class DesktopHost
     /// </summary>
     public void ScheduleWallpaperRefresh()
     {
-        if (_stopped || _snapshot) return;
+        if (_stopped || _snapshot || _engineMode) return;
         if (_ensuring)
         {
             _ensureAgain = true;
@@ -90,7 +95,7 @@ internal sealed class DesktopHost
     /// <summary>Beim Beenden: sicherstellen, dass auf allen Monitoren wieder das normale Bild zu sehen ist.</summary>
     public void EnsureWallpaperVisibleOnExit()
     {
-        if (_snapshot) return;
+        if (_snapshot || _engineMode) return;
         var host = _wallpaperHost != IntPtr.Zero ? _wallpaperHost : DesktopLayer.Find().WallpaperHost;
         for (int attempt = 0; attempt < 3; attempt++)
         {
@@ -104,6 +109,8 @@ internal sealed class DesktopHost
     public void Start()
     {
         if (!_snapshot) (_wallpaperHost, _iconHost) = DesktopLayer.Find();
+        _engineMode = !_snapshot && EngineBackdrop.IsActive(_wallpaperHost);
+        if (_engineMode) Log.Write("Wallpaper Engine erkannt - Songtexte als Overlay, Glas nach seinem Hintergrund");
         _ = MediaService.Instance.StartAsync();
         ApplyWallpaper();
         ApplyWidgets();
@@ -123,17 +130,47 @@ internal sealed class DesktopHost
 
     // ------------------------------------------------------------------ Hintergrund
 
+    /// <summary>Wallpaper Engine zeichnet den Hintergrund: TaskDock zeigt dann nur Songtexte (Overlay) und Glas.</summary>
+    public bool EngineMode => _engineMode;
+
+    private void CheckEngine()
+    {
+        if (_stopped || _snapshot) return;
+        bool now = EngineBackdrop.IsActive(_wallpaperHost);
+        if (now == _engineMode)
+        {
+            _engineFlip = 0;
+            return;
+        }
+        if (++_engineFlip < 2) return; // erst umschalten, wenn der neue Zustand zweimal hintereinander gesehen wurde
+        _engineFlip = 0;
+        _engineMode = now;
+        Log.Write(now ? "Wallpaper Engine gestartet - TaskDock-Hintergrund wird durch Overlay ersetzt"
+                      : "Wallpaper Engine beendet - TaskDock-Hintergrund kommt zurueck");
+        (_wallpaperHost, _iconHost) = DesktopLayer.Find();
+        CloseExtras();
+        if (_wallpaper != null) CloseWallpaper();
+        ApplyWallpaper();
+        foreach (var w in _open.Values) w.SetIconHost(_iconHost);
+        RefreshWidgetGlass();
+        if (!now) ScheduleWallpaperRefresh();
+    }
+
     public void ApplyWallpaper()
     {
         if (_stopped) return;
-        bool want = _settings.DesktopWallpaper;
+        // Mit Wallpaper Engine zeichnet TaskDock keinen eigenen Hintergrund: Es bleibt ein durchsichtiges Overlay,
+        // solange Songtexte oder der Equalizer (gehoert dann zum Schalter "Live-Hintergrund") gezeigt werden sollen.
+        bool want = _engineMode ? _settings.DesktopLyrics || (_settings.DesktopWallpaper && _settings.ShowEqualizer) : _settings.DesktopWallpaper;
+        if (_engineMode) _engine.Start(_wallpaperHost, EngineBackdropWanted);
+        else _engine.Stop();
         if (want && _wallpaper == null) CreateWallpaper();
         else if (!want && _wallpaper != null) CloseWallpaper();
-        ApplyExtraWallpapers(want && _settings.WallpaperAllMonitors && !_snapshot && _wallpaper != null);
+        ApplyExtraWallpapers(want && !_engineMode && _settings.WallpaperAllMonitors && !_snapshot && _wallpaper != null);
         _wallpaper?.SetLyricsStyle(LyricsRenderer.Parse(_settings.LyricsStyle), LyricsRenderer.SizeFactor(_settings.LyricsSize),
             LyricsRenderer.ParseFont(_settings.LyricsFont));
         LyricsService.ExtraSources = _settings.LyricsExtraSources;
-        _wallpaper?.SetEqualizerVisible(_settings.ShowEqualizer);
+        _wallpaper?.SetEqualizerVisible(_settings.ShowEqualizer && (!_engineMode || _settings.DesktopWallpaper));
         foreach (var (w, _) in _extra) w.SetEqualizerVisible(_settings.ShowEqualizer);
         ApplyDesktopIcons();
         _wallpaper?.SetLyricsEnabled(_settings.DesktopLyrics);
@@ -237,10 +274,19 @@ internal sealed class DesktopHost
         return true;
     }
 
+    /// <summary>Das Abbild von Wallpaper Engine wird nur gemacht, solange ein Glas-Widget es braucht und man es sieht.</summary>
+    private bool EngineBackdropWanted() =>
+        _open.Values.Any(w => w.WantsGlass) && !DesktopLayer.IsPrimaryCovered();
+
     private void CreateWallpaper()
     {
         var monitor = Win32.GetPrimaryMonitor(out var hMonitor);
         double scale = Win32.GetMonitorScale(hMonitor);
+        if (_engineMode)
+        {
+            CreateOverlay(monitor, scale);
+            return;
+        }
         var window = new WallpaperWindow(_audio)
         {
             Width = monitor.Width / scale,
@@ -275,6 +321,27 @@ internal sealed class DesktopHost
         Log.Write("Live-Hintergrund gestartet");
     }
 
+    /// <summary>Songtexte fuer Wallpaper Engine: durchsichtiges Fenster ueber den Desktop-Icons, ohne eigenen Hintergrund.</summary>
+    private void CreateOverlay(Win32.RECT monitor, double scale)
+    {
+        var window = new WallpaperWindow(_audio, overlay: true)
+        {
+            Left = monitor.Left / scale,
+            Top = monitor.Top / scale,
+            Width = monitor.Width / scale,
+            Height = monitor.Height / scale,
+        };
+        var hwnd = new WindowInteropHelper(window).EnsureHandle();
+        window.AttachToIconHost(_iconHost);
+        window.Show();
+        Win32.SetWindowPos(hwnd, IntPtr.Zero, monitor.Left, monitor.Top, monitor.Width, monitor.Height, Win32.SWP_NOACTIVATE | Win32.SWP_NOZORDER);
+        window.LyricsOffset = () => CurrentLyricsOffset;
+        _wallpaper = window;
+        window.Begin();
+        CheckCovered();
+        Log.Write("Songtext-Overlay fuer Wallpaper Engine gestartet");
+    }
+
     private void PlaceInHost(IntPtr hwnd, Win32.RECT monitor)
     {
         var rc = monitor;
@@ -302,7 +369,9 @@ internal sealed class DesktopHost
     {
         try
         {
-            _wallpaper?.SetPaused(DesktopLayer.IsPrimaryCovered());
+            bool covered = DesktopLayer.IsPrimaryCovered();
+            _wallpaper?.SetPaused(covered);
+            Efficiency.Set(covered); // Effizienzmodus, solange ein Spiel den Bildschirm verdeckt
             foreach (var (window, monitor) in _extra)
                 window.SetPaused(DesktopLayer.IsMonitorCovered(monitor.Handle, monitor.Bounds));
         }
@@ -355,7 +424,8 @@ internal sealed class DesktopHost
             _ => new DeskTodo(_settings),
         };
         var window = new DeskWidgetWindow(id, content, _settings, DefaultPosition(id, index), _iconHost, _theme,
-            backdropSource: () => _wallpaper?.Content as FrameworkElement,
+            backdropSource: () => _engineMode ? null : _wallpaper?.Content as FrameworkElement,
+            engine: _engine,
             hide: wid => SetWidgetVisible(wid, false),
             reset: ResetPositions);
         if (_snapshot)
@@ -510,6 +580,7 @@ internal sealed class DesktopHost
     {
         if (_stopped || _snapshot) return;
         (_wallpaperHost, _iconHost) = DesktopLayer.Find();
+        _engineMode = EngineBackdrop.IsActive(_wallpaperHost);
         if (_wallpaper != null)
         {
             try { _wallpaper.SetPaused(true); _wallpaper.Close(); } catch { } // war Kind des alten Explorers
@@ -532,6 +603,7 @@ internal sealed class DesktopHost
         _open.Clear();
         foreach (var e in _extra.ToList()) CloseExtra(e);
         CloseWallpaper();
+        _engine.Stop();
         _audio.Dispose();
         if (_iconsHidden)
         {

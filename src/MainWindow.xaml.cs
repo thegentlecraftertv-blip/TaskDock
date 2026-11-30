@@ -1568,10 +1568,10 @@ public partial class MainWindow : Window
             _settings.DesktopLyrics = v;
             _desktop?.ApplyWallpaper();
         });
-        lyrics.IsEnabled = _settings.DesktopWallpaper; // Songtexte laufen auf dem Live-Hintergrund
+        lyrics.IsEnabled = _settings.DesktopWallpaper || (_desktop?.EngineMode ?? false); // Songtexte laufen auf dem Live-Hintergrund
         desk.Items.Add(lyrics);
 
-        var styleMenu = new MenuItem { Header = "Songtext-Stil", IsEnabled = _settings.DesktopWallpaper };
+        var styleMenu = new MenuItem { Header = "Songtext-Stil", IsEnabled = _settings.DesktopWallpaper || (_desktop?.EngineMode ?? false) };
         foreach (var (_, id, name) in Desktop.LyricsRenderer.Styles)
         {
             var styleId = id;
@@ -1586,7 +1586,7 @@ public partial class MainWindow : Window
         }
         desk.Items.Add(styleMenu);
 
-        var sizeMenu = new MenuItem { Header = "Songtext-Größe", IsEnabled = _settings.DesktopWallpaper };
+        var sizeMenu = new MenuItem { Header = "Songtext-Größe", IsEnabled = _settings.DesktopWallpaper || (_desktop?.EngineMode ?? false) };
         foreach (var (sizeId, sizeName) in new[] { ("s", "Klein"), ("m", "Mittel"), ("l", "Groß") })
         {
             var mi = Item(sizeName, () =>
@@ -1600,7 +1600,7 @@ public partial class MainWindow : Window
         }
         desk.Items.Add(sizeMenu);
 
-        var fontMenu = new MenuItem { Header = "Songtext-Schrift", IsEnabled = _settings.DesktopWallpaper };
+        var fontMenu = new MenuItem { Header = "Songtext-Schrift", IsEnabled = _settings.DesktopWallpaper || (_desktop?.EngineMode ?? false) };
         foreach (var (fontId, fontName, family) in Desktop.LyricsRenderer.Fonts)
         {
             var fid = fontId;
@@ -1620,7 +1620,7 @@ public partial class MainWindow : Window
         var timing = new MenuItem
         {
             Header = offset == 0 ? "Songtext-Timing (dieser Song)" : $"Songtext-Timing (dieser Song: {offset:+0.0;-0.0} s)",
-            IsEnabled = _settings.DesktopWallpaper && _settings.DesktopLyrics,
+            IsEnabled = (_settings.DesktopWallpaper || (_desktop?.EngineMode ?? false)) && _settings.DesktopLyrics,
         };
         timing.Items.Add(Item("0,5 s früher (Text kommt zu spät)", () => _desktop?.AdjustLyricsOffset(-0.5)));
         timing.Items.Add(Item("0,5 s später (Text kommt zu früh)", () => _desktop?.AdjustLyricsOffset(0.5)));

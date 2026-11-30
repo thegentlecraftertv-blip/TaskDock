@@ -39,13 +39,17 @@ internal static class BluetoothService
     }
 
     /// <summary>true = an, false = aus, null = kein Bluetooth vorhanden.</summary>
-    public static async Task<bool?> GetRadioStateAsync()
+    public static Task<bool?> GetRadioStateAsync() => Task.Run(GetRadioStateCoreAsync);
+
+    private static async Task<bool?> GetRadioStateCoreAsync()
     {
         var r = await GetRadioAsync();
         return r == null ? null : r.State == RadioState.On;
     }
 
-    public static async Task<bool> SetRadioAsync(bool on)
+    public static Task<bool> SetRadioAsync(bool on) => Task.Run(() => SetRadioCoreAsync(on));
+
+    private static async Task<bool> SetRadioCoreAsync(bool on)
     {
         var r = await GetRadioAsync();
         if (r == null) return false;
@@ -56,7 +60,12 @@ internal static class BluetoothService
     // ---------------------------------------------------------------- Geräte
 
     /// <param name="withAudio">Auch die Audiotreiber suchen (nötig fürs Verbinden; etwas aufwendiger).</param>
-    public static async Task<List<BtDevice>> GetDevicesAsync(bool withAudio = true)
+    // Die Windows-Abfragen (Verbindungsstatus, Geräteklasse ...) sind synchron und blockieren bei einem schlecht
+    // erreichbaren Gerät mehrere Sekunden. Nach jedem await ginge es sonst auf dem UI-Thread weiter und das Dock
+    // meldet "reagiert nicht" - deshalb laeuft alles komplett im Thread-Pool.
+    public static Task<List<BtDevice>> GetDevicesAsync(bool withAudio = true) => Task.Run(() => GetDevicesCoreAsync(withAudio));
+
+    private static async Task<List<BtDevice>> GetDevicesCoreAsync(bool withAudio)
     {
         var result = new List<BtDevice>();
         try
@@ -102,7 +111,9 @@ internal static class BluetoothService
         return result.OrderByDescending(d => d.IsConnected).ThenByDescending(d => d.CanConnect).ThenBy(d => d.Name).ToList();
     }
 
-    public static async Task<bool> IsConnectedAsync(BtDevice device)
+    public static Task<bool> IsConnectedAsync(BtDevice device) => Task.Run(() => IsConnectedCoreAsync(device));
+
+    private static async Task<bool> IsConnectedCoreAsync(BtDevice device)
     {
         try
         {

@@ -22,6 +22,7 @@ internal sealed class DeskWidgetWindow : Window
     private readonly Action<string> _hide;
     private readonly Action _reset;
     private readonly Func<FrameworkElement?> _backdropSource;
+    private readonly EngineBackdrop? _engine;
     private readonly FrameworkElement _content;
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
 
@@ -80,8 +81,12 @@ internal sealed class DeskWidgetWindow : Window
         return new Rect(left + r.X, top + r.Y, r.Width, r.Height);
     }
 
+    /// <summary>Zeichnet dieses Widget gerade Milchglas (Stil mit Glas und sichtbare Karte)?</summary>
+    public bool WantsGlass =>
+        IsVisible && TryFindResource(_content is DeskClock ? "DeskClockBlur" : "DeskBlur") is true;
+
     public DeskWidgetWindow(string id, FrameworkElement content, Settings settings, Point defaultPosition, IntPtr iconHost,
-                            ResourceDictionary theme, Func<FrameworkElement?> backdropSource, Action<string> hide, Action reset)
+                            ResourceDictionary theme, Func<FrameworkElement?> backdropSource, EngineBackdrop? engine, Action<string> hide, Action reset)
     {
         _id = id;
         _settings = settings;
@@ -89,6 +94,7 @@ internal sealed class DeskWidgetWindow : Window
         _reset = reset;
         _iconHost = iconHost;
         _backdropSource = backdropSource;
+        _engine = engine;
         _content = content;
         ApplyTheme(theme);
 
@@ -180,8 +186,11 @@ internal sealed class DeskWidgetWindow : Window
         var card = Card;
         bool wanted = TryFindResource(_content is DeskClock ? "DeskClockBlur" : "DeskBlur") is true;
         var source = _backdropSource();
-        if (!wanted || source == null || card == null || card.Visibility != Visibility.Visible
-            || card.ActualWidth < 4 || !IsVisible || PresentationSource.FromVisual(source) == null)
+        var engine = source == null && _engine is { HasImage: true } ? _engine : null;
+        if (!wanted || card == null || card.Visibility != Visibility.Visible
+            || card.ActualWidth < 4 || !IsVisible
+            || source == null && engine == null
+            || source != null && PresentationSource.FromVisual(source) == null)
         {
             _backdrop.Visibility = Visibility.Collapsed;
             return;
@@ -189,10 +198,32 @@ internal sealed class DeskWidgetWindow : Window
 
         try
         {
-            if (_backdropBrush == null || !ReferenceEquals(_backdropBrush.Target, source))
+            double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            Point wallScreen;
+            if (source != null)
             {
-                _backdropBrush = new BitmapCacheBrush(source) { BitmapCache = new BitmapCache(0.06) };
-                _backdropImage.Fill = _backdropBrush;
+                if (_backdropBrush == null || !ReferenceEquals(_backdropBrush.Target, source))
+                {
+                    _backdropBrush = new BitmapCacheBrush(source) { BitmapCache = new BitmapCache(0.06) };
+                    _backdropImage.Fill = _backdropBrush;
+                    RenderOptions.SetBitmapScalingMode(_backdropImage, BitmapScalingMode.Linear);
+                }
+                wallScreen = source.PointToScreen(new Point(0, 0));
+                _backdropImage.Width = source.ActualWidth;
+                _backdropImage.Height = source.ActualHeight;
+            }
+            else
+            {
+                // Wallpaper Engine: kleines Abbild seines Hintergrunds, glatt hochgezogen = weich
+                if (!ReferenceEquals(_backdropImage.Fill, engine!.Brush))
+                {
+                    _backdropBrush = null;
+                    _backdropImage.Fill = engine.Brush;
+                    RenderOptions.SetBitmapScalingMode(_backdropImage, BitmapScalingMode.Fant);
+                }
+                wallScreen = new Point(engine.Bounds.Left, engine.Bounds.Top);
+                _backdropImage.Width = engine.Bounds.Width / scale;
+                _backdropImage.Height = engine.Bounds.Height / scale;
             }
 
             // Lage der Karte im Fenster
@@ -204,11 +235,7 @@ internal sealed class DeskWidgetWindow : Window
             _backdrop.Clip = new RectangleGeometry(new Rect(0, 0, r.Width, r.Height), radius, radius);
 
             // Hintergrund so verschieben, dass genau der Teil hinter der Karte zu sehen ist
-            double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
             var cardScreen = card.PointToScreen(new Point(0, 0));
-            var wallScreen = source.PointToScreen(new Point(0, 0));
-            _backdropImage.Width = source.ActualWidth;
-            _backdropImage.Height = source.ActualHeight;
             Canvas.SetLeft(_backdropImage, (wallScreen.X - cardScreen.X) / scale);
             Canvas.SetTop(_backdropImage, (wallScreen.Y - cardScreen.Y) / scale);
             _backdrop.Visibility = Visibility.Visible;

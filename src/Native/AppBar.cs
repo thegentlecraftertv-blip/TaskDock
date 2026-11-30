@@ -67,9 +67,38 @@ internal sealed class AppBar
         if (!IsRegistered) return d.rc;
 
         SHAppBarMessage(ABM_QUERYPOS, ref d);
+        // Die ausgeblendete Windows-Taskleiste eines weiteren Bildschirms reserviert ihren Streifen manchmal weiter
+        // (48 px) - ABM_QUERYPOS schiebt das Dock dann darueber, und unter dem Dock bleibt ein Spalt. Sie ist
+        // unsichtbar, also darf das Dock ihren Platz einnehmen.
+        bool hiddenTaskbar = HiddenTaskbarCovers(d.rc, monitor, edge);
+        if (hiddenTaskbar) d.rc = monitor;
         Fit(ref d.rc, edge, thickness);
+        var wanted = d.rc;
         SHAppBarMessage(ABM_SETPOS, ref d);
-        return d.rc;
+        // ABM_SETPOS schiebt das Rechteck erneut vor der unsichtbaren Taskleiste weg (Dock nur noch ein schmaler Streifen)
+        return hiddenTaskbar ? wanted : d.rc;
+    }
+
+    /// <summary>
+    /// Liegt zwischen dem vom System angebotenen Streifen und dem Bildschirmrand nur eine ausgeblendete
+    /// Windows-Taskleiste (Shell_TrayWnd / Shell_SecondaryTrayWnd)?
+    /// </summary>
+    private static bool HiddenTaskbarCovers(Win32.RECT offered, Win32.RECT monitor, uint edge)
+    {
+        bool moved = edge == ABE_TOP ? offered.Top > monitor.Top : offered.Bottom < monitor.Bottom;
+        if (!moved) return false;
+        var taskbars = Win32.GetSecondaryTaskbars();
+        var main = Win32.FindExplorerTray();
+        if (main != IntPtr.Zero) taskbars.Add(main);
+        foreach (var h in taskbars)
+        {
+            if (Win32.IsWindowVisible(h) || !Win32.GetWindowRect(h, out var r)) continue;
+            // Streifen am gleichen Rand dieses Bildschirms, ueber die ganze Breite
+            bool onMonitor = r.Left >= monitor.Left - 1 && r.Right <= monitor.Right + 1 && r.Top >= monitor.Top - 1 && r.Bottom <= monitor.Bottom + 1;
+            bool atEdge = edge == ABE_TOP ? r.Top <= monitor.Top + 1 : r.Bottom >= monitor.Bottom - 1;
+            if (onMonitor && atEdge) return true;
+        }
+        return false;
     }
 
     private static void Fit(ref Win32.RECT rc, uint edge, int thickness)

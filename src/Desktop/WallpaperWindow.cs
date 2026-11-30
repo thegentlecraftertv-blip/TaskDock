@@ -21,6 +21,8 @@ internal sealed class WallpaperWindow : Window
     private const int BlobCount = 4;
 
     private readonly AudioSpectrum _audio;
+    private readonly bool _overlay;
+    private IntPtr _iconHost;
     private readonly MediaService _media = MediaService.Instance;
     private readonly Grid _root = new();
     private readonly Canvas _blobLayer = new() { IsHitTestVisible = false, ClipToBounds = true };
@@ -43,9 +45,14 @@ internal sealed class WallpaperWindow : Window
     private string _lyricsKey = "";
     private double _previewUntil;
 
-    public WallpaperWindow(AudioSpectrum audio)
+    /// <param name="overlay">
+    /// Nur Songtexte auf durchsichtigem, klickdurchlaessigem Fenster - fuer Wallpaper Engine, das den Hintergrund selbst
+    /// zeichnet. Das Fenster haengt dann wie die Widgets direkt ueber den Desktop-Icons.
+    /// </param>
+    public WallpaperWindow(AudioSpectrum audio, bool overlay = false)
     {
         _audio = audio;
+        _overlay = overlay;
         _lyrics = new LyricsRenderer(_lyricsLayer);
         Title = "TaskDock-Wallpaper";
         WindowStyle = WindowStyle.None;
@@ -53,10 +60,11 @@ internal sealed class WallpaperWindow : Window
         ShowInTaskbar = false;
         ShowActivated = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        Background = Brushes.Black;
+        Background = overlay ? Brushes.Transparent : Brushes.Black;
+        if (overlay) AllowsTransparency = true;
 
         _baseBrush = new SolidColorBrush(Palette.Dark(Palette.Default[0]));
-        _root.Background = _baseBrush;
+        if (!overlay) _root.Background = _baseBrush;
 
         for (int i = 0; i < BlobCount; i++)
         {
@@ -70,14 +78,14 @@ internal sealed class WallpaperWindow : Window
             _blobs[i] = new Ellipse { Fill = brush, IsHitTestVisible = false };
             _blobLayer.Children.Add(_blobs[i]);
         }
-        _root.Children.Add(_blobLayer);
+        if (!overlay) _root.Children.Add(_blobLayer);
 
         // Vignette: dunkle Ränder
         var vignette = new RadialGradientBrush { RadiusX = 0.75, RadiusY = 0.75 };
         vignette.GradientStops.Add(new GradientStop(Colors.Transparent, 0.45));
         vignette.GradientStops.Add(new GradientStop(Color.FromArgb(0xB4, 0, 0, 0), 1));
         vignette.Freeze();
-        _root.Children.Add(new Rectangle { Fill = vignette, IsHitTestVisible = false });
+        if (!overlay) _root.Children.Add(new Rectangle { Fill = vignette, IsHitTestVisible = false });
 
         _bars.VerticalAlignment = VerticalAlignment.Bottom;
         _bars.HorizontalAlignment = HorizontalAlignment.Center;
@@ -96,13 +104,55 @@ internal sealed class WallpaperWindow : Window
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             long ex = Win32.GetExStyle(hwnd) | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE;
+            if (overlay) ex |= 0x20; // WS_EX_TRANSPARENT: Mausklicks gehen durch
             Win32.SetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE, new IntPtr(ex));
+            if (overlay)
+            {
+                ApplyOwner();
+                HwndSource.FromHwnd(hwnd)?.AddHook(OverlayProc);
+            }
         };
         Closed += (_, _) =>
         {
             _frame.Stop();
             _media.TrackChanged -= OnTrackChanged;
         };
+    }
+
+    /// <summary>Overlay: haengt das Fenster an die Icon-Ebene des Desktops (wie die Widgets).</summary>
+    public void AttachToIconHost(IntPtr iconHost)
+    {
+        _iconHost = iconHost;
+        ApplyOwner();
+    }
+
+    private void ApplyOwner()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || _iconHost == IntPtr.Zero) return;
+        Win32.SetWindowLongPtr(hwnd, Win32.GWLP_HWNDPARENT, _iconHost);
+        Win32.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+    }
+
+    /// <summary>Immer direkt ueber den Desktop-Icons bleiben, nie vor anderen Fenstern.</summary>
+    private IntPtr OverlayProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == Win32.WM_WINDOWPOSCHANGING && _iconHost != IntPtr.Zero)
+        {
+            var wp = System.Runtime.InteropServices.Marshal.PtrToStructure<Win32.WINDOWPOS>(lParam);
+            var above = Win32.GetWindow(_iconHost, Win32.GW_HWNDPREV);
+            if (above == hwnd || above == IntPtr.Zero)
+            {
+                wp.flags |= Win32.SWP_NOZORDER;
+            }
+            else
+            {
+                wp.hwndInsertAfter = above;
+                wp.flags &= ~Win32.SWP_NOZORDER;
+            }
+            System.Runtime.InteropServices.Marshal.StructureToPtr(wp, lParam, false);
+        }
+        return IntPtr.Zero;
     }
 
     public bool IsPaused => _paused;
@@ -195,7 +245,7 @@ internal sealed class WallpaperWindow : Window
         _bass = bass > _bass ? bass * 0.7 + _bass * 0.3 : _bass * 0.9;
 
         double big = Math.Max(w, h);
-        for (int i = 0; i < BlobCount; i++)
+        for (int i = 0; i < BlobCount && !_overlay; i++)
         {
             double speed = 0.045 + i * 0.013, phase = i * 1.9;
             double cx = w * (0.5 + 0.38 * Math.Sin(t * speed + phase));
@@ -207,7 +257,7 @@ internal sealed class WallpaperWindow : Window
             Canvas.SetTop(e, cy - size / 2);
         }
 
-        _bars.Update(_bands);
+        if (_bars.Visibility == Visibility.Visible) _bars.Update(_bands);
         UpdateLyrics(t);
         _lyrics.Update(_bass, t);
     }
