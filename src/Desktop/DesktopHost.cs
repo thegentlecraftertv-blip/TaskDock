@@ -369,9 +369,9 @@ internal sealed class DesktopHost
     {
         try
         {
-            bool covered = DesktopLayer.IsPrimaryCovered();
-            _wallpaper?.SetPaused(covered);
-            Efficiency.Set(covered); // Effizienzmodus, solange ein Spiel den Bildschirm verdeckt
+            // Effizienzmodus schaltet das Dock (MainWindow.CheckFullscreen) – hier gilt schon ein maximiertes
+            // Fenster als "verdeckt", und das Dock soll dann nicht gedrosselt laufen
+            _wallpaper?.SetPaused(DesktopLayer.IsPrimaryCovered());
             foreach (var (window, monitor) in _extra)
                 window.SetPaused(DesktopLayer.IsMonitorCovered(monitor.Handle, monitor.Bounds));
         }

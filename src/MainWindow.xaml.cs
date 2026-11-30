@@ -636,6 +636,9 @@ public partial class MainWindow : Window
         if (fullscreen == _fullscreenHidden) return;
         _fullscreenHidden = fullscreen;
         _peeking = false;
+        // Effizienzmodus (EcoQoS) nur bei echtem Vollbild (Spiel, Video) – TaskDock nimmt dem Spiel dann keine
+        // Rechenzeit weg; bei bloß maximierten Fenstern läuft das Dock (Animationen) normal weiter
+        Efficiency.Set(fullscreen);
         if (fullscreen)
         {
             _previewDelay.Stop();
@@ -683,6 +686,7 @@ public partial class MainWindow : Window
             if ((now - _edgeSince).TotalMilliseconds < 350) return;
             _peeking = true;
             _peekLeftAt = DateTime.MaxValue;
+            Efficiency.Set(false); // hervorgeholtes Dock soll flüssig reagieren
             Win32.ShowWindow(_hwnd, Win32.SW_SHOWNA);
             Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
             return;
@@ -698,6 +702,7 @@ public partial class MainWindow : Window
         _edgeSince = DateTime.MaxValue;
         HidePreview();
         Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
+        Efficiency.Set(true);
     }
 
     private bool IsFullscreenAppInFront()
