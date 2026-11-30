@@ -19,6 +19,33 @@
                 <TextBlock x:Name="ActivityText" FontSize="11" Foreground="{DynamicResource TextSecondary}"
                            TextTrimming="CharacterEllipsis"/>
             </StackPanel>
+            <!-- Nutzungs-Limits des Abos: 5-Stunden-Fenster und Woche -->
+            <Grid x:Name="Limits" Margin="12,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="32"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="FiveLabel" Text="5h" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondary}"
+                           VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <Border x:Name="FiveBar" Grid.Column="1" Width="44" Height="5" CornerRadius="2.5" Background="{DynamicResource BarTrack}" VerticalAlignment="Center">
+                    <Border x:Name="FiveFill" HorizontalAlignment="Left" Width="2" CornerRadius="2.5" Background="#D97757"/>
+                </Border>
+                <TextBlock x:Name="FiveText" Grid.Column="2" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"
+                           Typography.NumeralAlignment="Tabular"/>
+                <TextBlock x:Name="WeekLabel" Grid.Row="1" Text="7T" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondary}"
+                           VerticalAlignment="Center" Margin="0,3,6,0"/>
+                <Border x:Name="WeekBar" Grid.Row="1" Grid.Column="1" Width="44" Height="5" CornerRadius="2.5" Background="{DynamicResource BarTrack}"
+                        VerticalAlignment="Center" Margin="0,3,0,0">
+                    <Border x:Name="WeekFill" HorizontalAlignment="Left" Width="2" CornerRadius="2.5" Background="#D97757"/>
+                </Border>
+                <TextBlock x:Name="WeekText" Grid.Row="1" Grid.Column="2" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"
+                           Margin="0,3,0,0" Typography.NumeralAlignment="Tabular"/>
+            </Grid>
         </StackPanel>
     </Button>
 </UserControl>

@@ -110,6 +110,34 @@ internal sealed class SettingsWindow : Window
         // ---------------- Widgets
         Section("widgets", "", "Widgets im Dock");
         Toggle("Claude-Status", null, () => _s.ShowClaude, v => SetWidget(() => _s.ShowClaude = v));
+        var limitsRow = Row("Claude-Limits (5 Stunden / Woche)",
+            "Zeigt im Claude-Widget, wie viel deines Pro/Max-Limits genutzt ist. Dafür trägt TaskDock in Claude Code eine " +
+            "Statuszeile ein (~/.claude/settings.json, vorher gesichert); Claude Code meldet die Werte nach jeder Antwort. " +
+            "Es werden keine Anmeldedaten gelesen und nichts verschickt.");
+        var limitsStatus = new TextBlock { FontSize = 12, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
+        limitsStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+        void ShowLimitsStatus() => limitsStatus.Text = ClaudeUsage.IsConnected()
+            ? (ClaudeUsage.Read() is { } u ? $"Verbunden – zuletzt {u.At.ToLocalTime():t}." : "Verbunden – Werte kommen nach der nächsten Antwort von Claude.")
+            : ClaudeUsage.OtherStatusLine() is { } other ? $"Nicht verbunden. Achtung: Claude Code hat schon eine eigene Statuszeile ({other}) – Verbinden ersetzt sie."
+            : "Nicht verbunden.";
+        ShowLimitsStatus();
+        limitsRow.Children.Add(limitsStatus);
+        var limitButtons = new StackPanel { Orientation = Orientation.Horizontal };
+        limitButtons.Children.Add(Button("Verbinden", () =>
+        {
+            try { ClaudeUsage.Connect(); }
+            catch (Exception ex) { Log.Error("Claude-Limits verbinden", ex); limitsStatus.Text = "Verbinden fehlgeschlagen: " + ex.Message; return Task.CompletedTask; }
+            ShowLimitsStatus();
+            return Task.CompletedTask;
+        }));
+        limitButtons.Children.Add(Button("Trennen", () =>
+        {
+            try { ClaudeUsage.Disconnect(); }
+            catch (Exception ex) { Log.Error("Claude-Limits trennen", ex); }
+            ShowLimitsStatus();
+            return Task.CompletedTask;
+        }));
+        limitsRow.Children.Add(limitButtons);
         Toggle("Musik", null, () => _s.ShowMedia, v => SetWidget(() => _s.ShowMedia = v));
         Toggle("Fokus-Timer", null, () => _s.ShowFocus, v => SetWidget(() => _s.ShowFocus = v));
         Toggle("Wetter", null, () => _s.ShowWeather, v => SetWidget(() => _s.ShowWeather = v));

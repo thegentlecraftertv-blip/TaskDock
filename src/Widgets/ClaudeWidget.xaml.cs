@@ -63,6 +63,7 @@ public partial class ClaudeWidget : UserControl
     {
         try
         {
+            if (_ticks % 5 == 0) _usage = ClaudeUsage.Read();
             if (_ticks++ % 5 == 0 || _file == null) _sessions = ClaudeActivity.FindRecentSessions();
             var newest = _sessions.FirstOrDefault();
             newest?.Refresh();
@@ -87,11 +88,66 @@ public partial class ClaudeWidget : UserControl
         catch (Exception ex) { Log.Error("Claude-Widget", ex); }
     }
 
+    private (UsageWindow? FiveHour, UsageWindow? Week, DateTimeOffset At)? _usage;
+
+    /// <summary>Limits nur zeigen, wenn mindestens ein Fenster bekannt ist.</summary>
+    private bool HasUsage => _usage is { } u && (u.FiveHour != null || u.Week != null);
+
+    private void RenderLimits(List<string> tip)
+    {
+        Limits.Visibility = HasUsage ? Visibility.Visible : Visibility.Collapsed;
+        if (_usage is not { } u || !HasUsage) return;
+        SetLimit(FiveLabel, FiveBar, FiveFill, FiveText, u.FiveHour);
+        SetLimit(WeekLabel, WeekBar, WeekFill, WeekText, u.Week);
+        tip.Add("");
+        if (u.FiveHour is { } f) tip.Add($"Limit 5 Stunden: {f.UsedPercent:0} % genutzt · zurückgesetzt {When(f.ResetsAt)}");
+        if (u.Week is { } w) tip.Add($"Limit Woche: {w.UsedPercent:0} % genutzt · zurückgesetzt {When(w.ResetsAt)}");
+        tip.Add($"Stand: {u.At.ToLocalTime():t} (kommt von Claude Code, nach jeder Antwort)");
+    }
+
+    private static void SetLimit(TextBlock label, Border bar, Border fill, TextBlock text, UsageWindow? w)
+    {
+        var vis = w == null ? Visibility.Collapsed : Visibility.Visible;
+        label.Visibility = bar.Visibility = text.Visibility = vis;
+        if (w == null) return;
+        double v = Math.Clamp(w.UsedPercent / 100, 0, 1);
+        fill.BeginAnimation(WidthProperty, new DoubleAnimation(Math.Max(3, v * bar.Width), TimeSpan.FromMilliseconds(450))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        });
+        fill.Background = v > 0.9 ? Frozen(0xFF, 0x5F, 0x57) : v > 0.7 ? Frozen(0xFF, 0xB9, 0x00) : Working;
+        text.Text = $"{w.UsedPercent:0}%";
+    }
+
+    private static string When(DateTimeOffset t)
+    {
+        var local = t.ToLocalTime();
+        var left = t - DateTimeOffset.Now;
+        string rest = left.TotalHours >= 1 ? $"in {(int)left.TotalHours} h {left.Minutes} min" : $"in {Math.Max(1, (int)left.TotalMinutes)} min";
+        return local.Date == DateTime.Today ? $"um {local:t} ({rest})" : $"{local:ddd HH:mm} ({rest})";
+    }
+
     private void Render()
     {
         var s = _status;
         if (s == null || s.State == ClaudeState.None)
         {
+            if (HasUsage)
+            {
+                // Keine laufende Sitzung: nur die Limits zeigen
+                Root.Visibility = Visibility.Visible;
+                EnsureIcon();
+                SetPulse(false);
+                Dot.Fill = Idle;
+                HeadText.Text = "Claude-Limits";
+                var next = new[] { _usage!.Value.FiveHour, _usage.Value.Week }.Where(x => x != null).OrderBy(x => x!.ResetsAt).First()!;
+                ActivityText.Text = "Nächster Reset " + When(next.ResetsAt);
+                var limitTip = new List<string> { "Claude Code – keine aktive Sitzung" };
+                RenderLimits(limitTip);
+                limitTip.Add("Klicken: Claude öffnen");
+                _tipText.Text = string.Join("\n", limitTip);
+                return;
+            }
             Root.Visibility = Visibility.Collapsed;
             SetPulse(false);
             return;
@@ -146,6 +202,7 @@ public partial class ClaudeWidget : UserControl
         tip.Add($"Zuletzt: {s.Activity} ({s.LastEvent.ToLocalTime():t})");
         if (s.OtherActiveSessions > 0)
             tip.Add(s.OtherActiveSessions == 1 ? "+1 weitere aktive Sitzung" : $"+{s.OtherActiveSessions} weitere aktive Sitzungen");
+        RenderLimits(tip);
         tip.Add("Klicken: Claude öffnen");
         _tipText.Text = string.Join("\n", tip);
     }
