@@ -46,8 +46,7 @@ internal sealed class DockHoverFx
         public bool WasHovered;
     }
 
-    private readonly ItemsControl _list;
-    private readonly Func<IEnumerable<object>> _items;
+    private readonly Func<IEnumerable<FrameworkElement>> _elements;
     private readonly Dictionary<FrameworkElement, Fx> _fx = new();
     private double? _cursor;
     private bool _running;
@@ -55,11 +54,8 @@ internal sealed class DockHoverFx
 
     public string Mode { get; set; } = "lupe";
 
-    public DockHoverFx(ItemsControl list, Func<IEnumerable<object>> items)
-    {
-        _list = list;
-        _items = items;
-    }
+    /// <param name="elements">Die App-Symbole von links nach rechts (Haupt-Dock oder Dock eines weiteren Bildschirms).</param>
+    public DockHoverFx(Func<IEnumerable<FrameworkElement>> elements) => _elements = elements;
 
     /// <summary>Maus bewegt sich über der App-Leiste (x relativ zur Leiste, ungestreckte Lage).</summary>
     public void Move(double x)
@@ -96,16 +92,15 @@ internal sealed class DockHoverFx
     {
         var list = new List<(FrameworkElement, Fx, double, double)>();
         double left = 0;
-        foreach (var item in _items())
+        foreach (var el in _elements())
         {
-            if (_list.ItemContainerGenerator.ContainerFromItem(item) is not FrameworkElement el) continue;
             if (!_fx.TryGetValue(el, out var fx))
             {
                 fx = new Fx();
                 _fx[el] = fx;
                 el.RenderTransformOrigin = new Point(0.5, 1);
                 el.RenderTransform = new TransformGroup { Children = { fx.Scale, fx.Move } };
-                if (item is AppItem app && app.Icon is BitmapSource icon)
+                if (el.DataContext is AppItem app && app.Icon is BitmapSource icon)
                 {
                     try { fx.GlowColor = Palette.FromImage(icon).FirstOrDefault(Colors.White); } catch { }
                 }

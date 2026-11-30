@@ -1207,7 +1207,10 @@ public partial class MainWindow : Window
 
     private void SetupAppsArea()
     {
-        _hoverFx = new DockHoverFx(AppsList, () => _apps.Cast<object>()) { Mode = _settings.DockHoverEffect ?? "lupe" };
+        _hoverFx = new DockHoverFx(() => _apps.Select(a => AppsList.ItemContainerGenerator.ContainerFromItem(a)).OfType<FrameworkElement>())
+        {
+            Mode = _settings.DockHoverEffect ?? "lupe",
+        };
         AppsScroller.SizeChanged += (_, _) => LayoutApps();
         AppsList.SizeChanged += (_, _) => LayoutApps();
     }
@@ -1242,6 +1245,7 @@ public partial class MainWindow : Window
     {
         _settings.DockHoverEffect = mode;
         _settings.Save();
+        foreach (var d in _secondary) d.SetHoverMode(mode);
         if (_hoverFx == null) return;
         _hoverFx.Leave();
         _hoverFx.Simulate(null); // alles in Ruhelage, Effekte entfernen
@@ -1295,6 +1299,7 @@ public partial class MainWindow : Window
             {
                 if (_secondary.Any(d => SameRect(d.Monitor.Bounds, m.Bounds) && d.Monitor.Handle == m.Handle)) continue;
                 var dock = new SecondaryDock(this, m);
+                dock.SetHoverMode(_settings.DockHoverEffect ?? "lupe");
                 _secondary.Add(dock);
                 dock.Show();
                 Log.Write($"Dock auf weiterem Bildschirm {m.Bounds}");
@@ -1311,7 +1316,7 @@ public partial class MainWindow : Window
     {
         foreach (var d in _secondary)
             d.SetLook(DockBg.Background, DockBg.BorderBrush, DockBg.Effect, DockBg.CornerRadius, DockBg.BorderThickness,
-                BaseMargin(), DockContent.Padding, RootGrid.LayoutTransform);
+                BaseMargin(), DockContent.Padding, RootGrid.LayoutTransform, IsTop);
     }
 
     /// <summary>Angeheftete Apps plus die Apps mit Fenstern auf dem jeweiligen Bildschirm.</summary>

@@ -21,6 +21,10 @@ internal sealed class SecondaryDock : Window
     private readonly Border _bg = new();
     private readonly Border _content = new() { Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) };
     private readonly StackPanel _apps = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid _appsArea = new() { Background = Brushes.Transparent };
+    private readonly DockHoverFx _fx;
+    private double _offset;
+    private bool _top;
     private AppBar? _appBar;
     private IntPtr _hwnd;
     private string _appsSignature = "", _placeSignature = "";
@@ -64,13 +68,21 @@ internal sealed class SecondaryDock : Window
         var divider = new Border { Width = 1, Height = 26, Margin = new Thickness(5, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         divider.SetResourceReference(Border.BackgroundProperty, "DockDivider");
         var clock = new Widgets.ClockWidget { Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        var scroller = new ScrollViewer
+        // App-Leiste wie im Haupt-Dock: nach oben nicht abgeschnitten (Hover-Animation), Mausrad scrollt
+        _fx = new DockHoverFx(() => _apps.Children.OfType<FrameworkElement>());
+        var canvas = new Canvas();
+        canvas.Children.Add(_apps);
+        var scroller = _appsArea;
+        _appsArea.Children.Add(canvas);
+        _appsArea.SizeChanged += (_, _) => LayoutApps();
+        _apps.SizeChanged += (_, _) => LayoutApps();
+        _appsArea.MouseMove += (_, e) => _fx.Move(e.GetPosition(_apps).X);
+        _appsArea.MouseLeave += (_, _) => _fx.Leave();
+        _appsArea.PreviewMouseWheel += (_, e) =>
         {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalAlignment = VerticalAlignment.Center,
-            Focusable = false,
-            Content = _apps,
+            _offset -= e.Delta / 2.0;
+            LayoutApps();
+            e.Handled = true;
         };
         var dock = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(start, Dock.Left);
@@ -137,19 +149,41 @@ internal sealed class SecondaryDock : Window
         return IntPtr.Zero;
     }
 
-    /// <summary>Gleiches Aussehen wie das Haupt-Dock.</summary>
+    /// <summary>Gleiches Aussehen wie das Haupt-Dock (inklusive Streifen für die Hover-Animation).</summary>
     public void SetLook(Brush background, Brush border, Effect? effect, CornerRadius radius, Thickness borderThickness,
-        Thickness margin, Thickness padding, Transform scale)
+        Thickness margin, Thickness padding, Transform scale, bool top)
     {
+        _top = top;
+        var withRoom = top
+            ? new Thickness(margin.Left, margin.Top, margin.Right, margin.Bottom + DockHoverFx.Overflow)
+            : new Thickness(margin.Left, margin.Top + DockHoverFx.Overflow, margin.Right, margin.Bottom);
         _bg.Background = background;
         _bg.BorderBrush = border;
         _bg.Effect = effect;
         _bg.CornerRadius = radius;
         _bg.BorderThickness = borderThickness;
-        _bg.Margin = margin;
-        _content.Margin = margin;
+        _bg.Margin = withRoom;
+        _content.Margin = withRoom;
         _content.Padding = padding;
         _root.LayoutTransform = scale;
+        LayoutApps();
+    }
+
+    public void SetHoverMode(string mode)
+    {
+        _fx.Leave();
+        _fx.Simulate(null);
+        _fx.Mode = mode;
+    }
+
+    private void LayoutApps()
+    {
+        double max = Math.Max(0, _apps.ActualWidth - _appsArea.ActualWidth);
+        _offset = Math.Clamp(_offset, 0, max);
+        Canvas.SetLeft(_apps, -_offset);
+        Canvas.SetTop(_apps, Math.Round((_appsArea.ActualHeight - _apps.ActualHeight) / 2));
+        double room = DockHoverFx.Overflow + 20;
+        _appsArea.Clip = new RectangleGeometry(new Rect(-6, _top ? -20 : -room, _appsArea.ActualWidth + 12, _appsArea.ActualHeight + room + 20));
     }
 
     /// <summary>Platz am Bildschirmrand reservieren (nur wenn sich etwas geändert hat – sonst Endlos-Meldungen).</summary>
@@ -158,11 +192,12 @@ internal sealed class SecondaryDock : Window
         if (_hwnd == IntPtr.Zero || _appBar == null) return;
         double scale = Win32.GetMonitorScale(Monitor.Handle);
         int thickness = (int)Math.Ceiling(barHeightDip * dockScale * scale);
-        var sig = $"{thickness}|{top}|{Monitor.Bounds}";
+        int extra = (int)Math.Ceiling(DockHoverFx.Overflow * dockScale * scale); // Streifen für die Hover-Animation
+        var sig = $"{thickness}|{extra}|{top}|{Monitor.Bounds}";
         if (sig == _placeSignature && !force) return;
         _placeSignature = sig;
         var rc = _appBar.SetPosition(top ? AppBar.ABE_TOP : AppBar.ABE_BOTTOM, Monitor.Bounds, thickness);
-        Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, rc.Left, rc.Top, rc.Width, rc.Height, Win32.SWP_NOACTIVATE);
+        Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, rc.Left, top ? rc.Top : rc.Top - extra, rc.Width, rc.Height + extra, Win32.SWP_NOACTIVATE);
     }
 
     public void ReRegister()
@@ -220,7 +255,7 @@ internal sealed class SecondaryDock : Window
                 Width = view.IndicatorWidth,
                 Background = view.IndicatorBrush,
             });
-            var b = new Button { Style = (Style)FindResource("AppButton"), Content = grid, ToolTip = view.ToolTipText, DataContext = view };
+            var b = new Button { Style = (Style)FindResource("DockAppButton"), Content = grid, ToolTip = view.ToolTipText, DataContext = view };
             b.Click += (_, _) => _main.ActivateApp(view);
             b.MouseUp += (_, e) =>
             {
