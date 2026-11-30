@@ -74,6 +74,8 @@ internal sealed class SettingsWindow : Window
         Section("dock", "", "Dock");
         Choice("Stil", "Aussehen der Leiste, Ausklapp-Fenster und Menüs.",
             DockStyles.All, () => _s.DockStyle, id => { _dock.SetDockStyle(id); ApplyTitleBar(); });
+        Choice("Animation beim Drüberfahren", "Wie die App-Symbole reagieren, wenn die Maus darüberfährt.", DockHoverFx.Modes,
+            () => _s.DockHoverEffect ?? "lupe", id => _dock.SetHoverEffect(id));
         Choice("Form", null, new[] { ("float", "Schwebend mit runden Ecken"), ("edge", "Randlos wie Windows") },
             () => _s.DockFloating ? "float" : "edge", id => _dock.SetDockFloating(id == "float"));
         Choice("Größe", null, MainWindow.DockSizes.Select(d => (d.Id, d.Name)).ToArray(),

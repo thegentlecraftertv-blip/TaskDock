@@ -75,6 +75,28 @@ internal sealed class Updater
         }
     }
 
+    /// <summary>TaskDock beenden und gleich danach neu starten (wartet, bis dieser Prozess wirklich weg ist).</summary>
+    public static void RestartApp(Action exitApp)
+    {
+        try
+        {
+            var current = Environment.ProcessPath ?? throw new InvalidOperationException("Programmpfad unbekannt");
+            var dir = Path.Combine(Path.GetTempPath(), "TaskDock-Update");
+            Directory.CreateDirectory(dir);
+            var script = Path.Combine(dir, "restart.cmd");
+            int pid = Environment.ProcessId;
+            File.WriteAllText(script,
+                "@echo off\r\n" +
+                ":wait\r\n" +
+                $"tasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul && (timeout /t 1 /nobreak >nul & goto wait)\r\n" +
+                $"start \"\" \"{current}\"\r\n" +
+                "del \"%~f0\"\r\n");
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{script}\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
+            exitApp();
+        }
+        catch (Exception ex) { Log.Error("Neustart", ex); }
+    }
+
     /// <summary>Testmodus: neueste Release laden und die Prüfsumme kontrollieren – ohne etwas zu installieren.</summary>
     public static async Task VerifyLatestAsync(string repo)
     {

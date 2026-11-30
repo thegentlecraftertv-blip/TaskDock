@@ -88,8 +88,10 @@
 
                 <Grid x:Name="AppsArea" AllowDrop="True" Background="Transparent"
                       DragOver="Apps_DragOver" Drop="Apps_Drop" DragLeave="Apps_DragLeave">
-                <ScrollViewer x:Name="AppsScroller" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
-                              Focusable="False" VerticalAlignment="Center" PreviewMouseWheel="AppsScroller_PreviewMouseWheel">
+                <!-- App-Leiste: kein Abschneiden nach oben, damit Symbole beim Drüberfahren über das Dock hinaus wachsen können -->
+                <Grid x:Name="AppsScroller" Background="Transparent" PreviewMouseWheel="AppsScroller_PreviewMouseWheel"
+                      MouseMove="AppsScroller_MouseMove" MouseLeave="AppsScroller_MouseLeave">
+                    <Canvas x:Name="AppsCanvas">
                     <ItemsControl x:Name="AppsList" Focusable="False">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -98,7 +100,7 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Button Style="{StaticResource AppButton}" Click="App_Click"
+                                <Button Style="{StaticResource DockAppButton}" Click="App_Click"
                                         MouseRightButtonUp="App_MouseRightButtonUp" MouseUp="App_MouseUp"
                                         MouseEnter="App_MouseEnter" MouseLeave="App_MouseLeave"
                                         PreviewMouseLeftButtonDown="App_PreviewDown" PreviewMouseMove="App_PreviewMove"
@@ -124,7 +126,8 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </ScrollViewer>
+                    </Canvas>
+                </Grid>
                 <!-- Markierung beim Ziehen: hier landet das Symbol -->
                 <Canvas x:Name="DropCanvas" IsHitTestVisible="False">
                     <Border x:Name="DropMarker" Width="3" Height="32" CornerRadius="1.5" Background="{DynamicResource Accent}"

@@ -96,6 +96,28 @@
         </Setter>
     </Style>
 
+    <!-- App-Symbol im Haupt-Dock: die Hover-Animation (Lupe, Hüpfen …) steuert der Code -->
+    <Style x:Key="DockAppButton" TargetType="Button">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="ToolTipService.Placement" Value="Top"/>
+        <Setter Property="ToolTipService.InitialShowDelay" Value="350"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="11" MinWidth="44" MinHeight="44">
+                        <ContentPresenter x:Name="Content" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Content" Property="Opacity" Value="0.7"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="AppButton" TargetType="Button" BasedOn="{StaticResource DockIconButton}">
         <Setter Property="ToolTipService.Placement" Value="Top"/>
         <Setter Property="ToolTipService.InitialShowDelay" Value="350"/>

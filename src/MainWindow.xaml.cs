@@ -53,6 +53,13 @@ public partial class MainWindow : Window
         _forceNoHide = forceNoHide || snapshotPath != null;
         _snapshotPath = snapshotPath;
         _settings = Settings.Load();
+        if (_settings.SettingsVersion < 1)
+        {
+            // 1.0.5: Infobereich-Symbole sind standardmäßig aus dem Dock entfernt
+            _settings.ShowTray = false;
+            _settings.SettingsVersion = 1;
+            _settings.Save();
+        }
         if (_settings.PinImportVersion < PinImporter.ImportVersion)
         {
             // Pins aus der Windows-Taskleiste übernehmen; selbst angeheftete Apps bleiben hinten erhalten
@@ -121,6 +128,7 @@ public partial class MainWindow : Window
         };
         AppItem.PreviewsEnabled = _settings.ShowPreviews;
         _autoHideTimer.Tick += (_, _) => AutoHideTick();
+        SetupAppsArea();
         AppsScroller.SizeChanged += (_, _) => ScheduleCompactCheck();
         AppsList.SizeChanged += (_, _) => ScheduleCompactCheck();
     }
@@ -185,6 +193,27 @@ public partial class MainWindow : Window
         foreach (var app in _apps) app.NotifyChanged();
         UpdatePosition();
         SchedulePositionUpdate();
+    }
+
+    // ------------------------------------------------------------------ Einstellungen beim Start nicht lesbar
+
+    /// <summary>
+    /// Konnten die Einstellungen beim Start nicht gelesen werden (z. B. direkt nach dem Hochfahren), läuft das
+    /// Dock vorläufig mit Standardwerten, ohne zu speichern. Sobald die Datei lesbar ist, startet es sich neu –
+    /// dann mit deinen echten Einstellungen (Ort, Stile, Uhr …).
+    /// </summary>
+    private void WatchForReadableSettings()
+    {
+        if (!Settings.LoadFailed) return;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        timer.Tick += (_, _) =>
+        {
+            if (!Settings.IsReadable()) return;
+            timer.Stop();
+            Log.Write("Einstellungen jetzt lesbar – TaskDock startet neu, um sie zu laden");
+            Updater.RestartApp(Close);
+        };
+        timer.Start();
     }
 
     // ------------------------------------------------------------------ Updates
@@ -360,14 +389,24 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Schwebend (runde Ecken, Abstand) oder randlos am Bildschirmrand.</summary>
+    /// <summary>Abstand der Leiste zum Fensterrand (ohne den Streifen für die Hover-Animation).</summary>
+    private Thickness BaseMargin() => !_settings.DockFloating ? new Thickness(0)
+        : IsTop ? new Thickness(SideMargin, OuterGap, SideMargin, InnerGap)
+        : new Thickness(SideMargin, InnerGap, SideMargin, OuterGap);
+
+    /// <summary>Streifen für die Hover-Animation in Bildschirm-Pixeln.</summary>
+    private int OverflowPx => (int)Math.Ceiling(DockHoverFx.Overflow * DockScale * _scale);
+
     private void ApplyDockShape()
     {
         bool floating = _settings.DockFloating;
-        var margin = !floating ? new Thickness(0)
-            : IsTop ? new Thickness(SideMargin, OuterGap, SideMargin, InnerGap)
-            : new Thickness(SideMargin, InnerGap, SideMargin, OuterGap);
-        DockBg.Margin = margin;
-        DockContent.Margin = margin;
+        var margin = BaseMargin();
+        // Über dem Dock liegt ein unsichtbarer Streifen, in den Symbole beim Drüberfahren hineinwachsen
+        var withRoom = IsTop
+            ? new Thickness(margin.Left, margin.Top, margin.Right, margin.Bottom + DockHoverFx.Overflow)
+            : new Thickness(margin.Left, margin.Top + DockHoverFx.Overflow, margin.Right, margin.Bottom);
+        DockBg.Margin = withRoom;
+        DockContent.Margin = withRoom;
         DockBg.CornerRadius = new CornerRadius(floating ? 18 : 0);
         DockBg.BorderThickness = floating ? new Thickness(_look.BorderWidth)
             : IsTop ? new Thickness(0, 0, 0, _look.BorderWidth) : new Thickness(0, _look.BorderWidth, 0, 0);
@@ -457,6 +496,7 @@ public partial class MainWindow : Window
         ApplyTray();
         if (AutoHide) ApplyAutoHide();
         StartUpdateChecks();
+        WatchForReadableSettings();
 
         _watchTimer.Start();
         RegisterSearchHotkey();
@@ -577,7 +617,9 @@ public partial class MainWindow : Window
         var rc = _appBar.SetPosition(IsTop ? AppBar.ABE_TOP : AppBar.ABE_BOTTOM, monitor, thickness);
         ApplyDockShape();
 
-        Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, rc.Left, rc.Top, rc.Width, rc.Height, Win32.SWP_NOACTIVATE);
+        // Fenster um den (durchsichtigen, durchklickbaren) Streifen für die Hover-Animation erweitern
+        int extra = OverflowPx;
+        Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, rc.Left, IsTop ? rc.Top : rc.Top - extra, rc.Width, rc.Height + extra, Win32.SWP_NOACTIVATE);
         foreach (var d in _secondary) d.Place(BarHeight, DockScale, IsTop);
     }
 
@@ -961,6 +1003,7 @@ public partial class MainWindow : Window
             if (Math.Abs(p.X - _dragStart.X) < 8 && Math.Abs(p.Y - _dragStart.Y) < 8) return;
             _appDragging = true;
             HidePreview();
+            _hoverFx?.Leave();
             if (!_dragButton.IsMouseCaptured) _dragButton.CaptureMouse();
             _dragButton.Cursor = Cursors.SizeAll;
         }
@@ -1157,10 +1200,52 @@ public partial class MainWindow : Window
                                                 || f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))).ToList();
     }
 
+    // ------------------------------------------------------------------ App-Leiste: Scrollen & Hover-Animation
+
+    private DockHoverFx? _hoverFx;
+    private double _appsOffset;
+
+    private void SetupAppsArea()
+    {
+        _hoverFx = new DockHoverFx(AppsList, () => _apps.Cast<object>()) { Mode = _settings.DockHoverEffect ?? "lupe" };
+        AppsScroller.SizeChanged += (_, _) => LayoutApps();
+        AppsList.SizeChanged += (_, _) => LayoutApps();
+    }
+
+    /// <summary>Leiste mittig setzen, Scrollposition anwenden und nur seitlich abschneiden (nach oben ist Platz).</summary>
+    private void LayoutApps()
+    {
+        double max = Math.Max(0, AppsList.ActualWidth - AppsScroller.ActualWidth);
+        _appsOffset = Math.Clamp(_appsOffset, 0, max);
+        Canvas.SetLeft(AppsList, -_appsOffset);
+        Canvas.SetTop(AppsList, Math.Round((AppsScroller.ActualHeight - AppsList.ActualHeight) / 2));
+        double room = DockHoverFx.Overflow + 20;
+        AppsScroller.Clip = new RectangleGeometry(new Rect(-6, IsTop ? -20 : -room, AppsScroller.ActualWidth + 12, AppsScroller.ActualHeight + room + 20));
+    }
+
     private void AppsScroller_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        AppsScroller.ScrollToHorizontalOffset(AppsScroller.HorizontalOffset - e.Delta / 2.0);
+        _appsOffset -= e.Delta / 2.0;
+        LayoutApps();
         e.Handled = true;
+    }
+
+    private void AppsScroller_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (_appDragging || _dragging || _hoverFx == null) return;
+        _hoverFx.Move(e.GetPosition(AppsList).X);
+    }
+
+    private void AppsScroller_MouseLeave(object sender, MouseEventArgs e) => _hoverFx?.Leave();
+
+    internal void SetHoverEffect(string mode)
+    {
+        _settings.DockHoverEffect = mode;
+        _settings.Save();
+        if (_hoverFx == null) return;
+        _hoverFx.Leave();
+        _hoverFx.Simulate(null); // alles in Ruhelage, Effekte entfernen
+        _hoverFx.Mode = mode;
     }
 
     // ------------------------------------------------------------------ Für das Einstellungsfenster
@@ -1226,7 +1311,7 @@ public partial class MainWindow : Window
     {
         foreach (var d in _secondary)
             d.SetLook(DockBg.Background, DockBg.BorderBrush, DockBg.Effect, DockBg.CornerRadius, DockBg.BorderThickness,
-                DockBg.Margin, DockContent.Padding, RootGrid.LayoutTransform);
+                BaseMargin(), DockContent.Padding, RootGrid.LayoutTransform);
     }
 
     /// <summary>Angeheftete Apps plus die Apps mit Fenstern auf dem jeweiligen Bildschirm.</summary>
@@ -1560,6 +1645,15 @@ public partial class MainWindow : Window
         styleItem.Items.Add(floatingItem);
         styleItem.Items.Add(edgeItem);
         styleItem.Items.Add(new Separator());
+        var hoverItem = new MenuItem { Header = "Animation beim Drüberfahren" };
+        foreach (var (modeId, modeName) in DockHoverFx.Modes)
+        {
+            var mid = modeId;
+            var mi = Item(modeName, () => SetHoverEffect(mid));
+            mi.IsChecked = (_settings.DockHoverEffect ?? "lupe") == mid;
+            hoverItem.Items.Add(mi);
+        }
+        styleItem.Items.Add(hoverItem);
         var autoHide = new MenuItem { Header = "Automatisch ausblenden", IsCheckable = true, IsChecked = _settings.DockAutoHide };
         autoHide.Click += (_, _) => SetAutoHide(autoHide.IsChecked);
         styleItem.Items.Add(autoHide);
@@ -1598,7 +1692,7 @@ public partial class MainWindow : Window
     {
         var monitor = Win32.GetPrimaryMonitor(out var hMonitor);
         _scale = Win32.GetMonitorScale(hMonitor);
-        int height = (int)Math.Ceiling(BarHeight * DockScale * _scale);
+        int height = (int)Math.Ceiling(BarHeight * DockScale * _scale) + OverflowPx;
         Win32.SetWindowPos(_hwnd, IntPtr.Zero, -30000, -30000, monitor.Width, height, Win32.SWP_NOACTIVATE | 0x0004 /*NOZORDER*/);
 
         _tracker = new WindowTracker();
@@ -1650,6 +1744,7 @@ public partial class MainWindow : Window
                     SaveStandalone(focusPanel, basePath + "-focus.png", 320);
                 }
                 SaveSnapshot(_snapshotPath!);
+                SaveHoverSnapshots(basePath);
                 SaveDockStyleSnapshots(basePath);
                 SaveDragSnapshot(basePath + "-drag.png");
                 SaveMenuSnapshot(basePath + "-menu.png");
@@ -1731,6 +1826,25 @@ public partial class MainWindow : Window
         var settings = new SettingsWindow(_settings, this);
         SaveStandalone(settings.SnapshotContent(), $"{basePath}-settings.png", 860);
         settings.Close();
+    }
+
+    /// <summary>Testmodus: jede Hover-Animation im Endzustand zeichnen (Maus über dem 5. Symbol).</summary>
+    private void SaveHoverSnapshots(string basePath)
+    {
+        if (_hoverFx == null || _apps.Count < 5) return;
+        UpdateLayout();
+        var original = _hoverFx.Mode;
+        double x = 4 * 44 + 22; // Mitte des 5. Symbols
+        foreach (var (mode, _) in DockHoverFx.Modes)
+        {
+            _hoverFx.Mode = mode;
+            _hoverFx.Simulate(null);
+            _hoverFx.Simulate(x);
+            UpdateLayout();
+            SaveSnapshot($"{basePath}-hover-{mode}.png");
+        }
+        _hoverFx.Simulate(null);
+        _hoverFx.Mode = original;
     }
 
     /// <summary>Testmodus: jeden Dock-Stil einmal zeichnen (nur für diesen Lauf, nichts wird gespeichert).</summary>

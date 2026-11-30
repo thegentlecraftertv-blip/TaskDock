@@ -68,6 +68,21 @@ internal static class SelfTest
         Settings.ReadOnly = false;
         Check("Testmodus schreibt nicht", Settings.Load().DockStyle == "oled");
 
+        // 8) Beide Dateien nicht lesbar (wie direkt nach dem Hochfahren) → Standardwerte, aber nichts überschreiben
+        var before = File.ReadAllText(main);
+        Settings? fallback;
+        using (new FileStream(main, FileMode.Open, FileAccess.Read, FileShare.None))
+        using (new FileStream(bak, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Check("Unlesbar → als nicht lesbar erkannt", !Settings.IsReadable());
+            fallback = Settings.Load();
+        }
+        Check("Unlesbar → Schutz aktiv", Settings.LoadFailed && fallback.WeatherCity == null);
+        fallback.DockStyle = "standard";
+        fallback.Save();
+        Check("Unlesbar → echte Datei nicht überschrieben", File.ReadAllText(main) == before);
+        Check("Danach wieder lesbar", Settings.IsReadable());
+
         Log.Write($"TEST Einstellungen: {ok} ok, {failed} fehlgeschlagen");
     }
 }

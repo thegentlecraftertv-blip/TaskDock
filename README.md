@@ -33,7 +33,7 @@ Wenn du TaskDock beendest, ist die normale Taskleiste sofort wieder da. An Windo
 | CPU / RAM / GPU | Auslastung; GPU und Grafikspeicher über den NVIDIA-Treiber (andere Karten: nur Auslastung) |
 | Bluetooth | Klick: Geräte verbinden/trennen, Bluetooth an/aus |
 | Lautstärke | Klick: Mixer pro App, Ausgabegerät wählen |
-| Infobereich | Symbole von Hintergrund-Apps (Discord, Steam …): Klick, Doppelklick und Rechtsklick wie gewohnt; bei vielen Symbolen Rest hinter dem Pfeil |
+| Infobereich (optional) | Symbole von Hintergrund-Apps (Discord, Steam …) – standardmäßig aus, einschalten unter Einstellungen → Dock |
 | Uhr | Klick: Kalender & Benachrichtigungen (Win+N) |
 
 Bei Spielen und Videos im Vollbild versteckt sich das Dock von selbst. Wird es eng, rücken die Widgets automatisch
@@ -44,6 +44,7 @@ zusammen (GPU nur noch im Tooltip, Infobereich hinter den Pfeil), damit alle App
 - **Dock-Stile:** Standard, Glas, Schwarz (OLED), Hell, Neon, Cover-Farben (färbt sich nach dem Album-Cover).
   Ausklapp-Fenster, Menüs, Suche und Einstellungen ziehen mit.
 - **Form:** schwebend mit runden Ecken oder randlos am Bildschirmrand wie die Windows-Taskleiste.
+- **Animation beim Drüberfahren:** Lupe (wie macOS – Symbole wachsen wellenförmig über das Dock hinaus), Hüpfen, Leuchten (in der Farbe des Symbols), Schweben, Dezent oder aus.
 - **Größe:** Klein, Mittel, Groß, Sehr groß.
 
 ### Mehrere Bildschirme

@@ -12,10 +12,23 @@ internal static class AppPaths
             // TASKDOCK_DATA: eigener Datenordner für Tests (die echten Einstellungen bleiben unberührt)
             var dir = Environment.GetEnvironmentVariable("TASKDOCK_DATA") is { Length: > 0 } custom
                 ? custom
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TaskDock");
+                : Path.Combine(RoamingFolder(), "TaskDock");
             Directory.CreateDirectory(dir);
             return dir;
         }
+    }
+
+    /// <summary>
+    /// %APPDATA% – mit Rückfall auf die Umgebungsvariable bzw. das Benutzerprofil, falls Windows den Ordner
+    /// direkt nach dem Anmelden (Autostart) noch nicht liefert.
+    /// </summary>
+    private static string RoamingFolder()
+    {
+        var path = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path)) path = Environment.GetEnvironmentVariable("APPDATA") ?? "";
+        if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path))
+            path = Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE") ?? @"C:\Users\Default", "AppData", "Roaming");
+        return path;
     }
 }
 
@@ -49,8 +62,27 @@ internal static class Log
                 foreach (var line in Pending) w.Write(line);
                 Pending.Clear();
             }
-            catch { }
+            catch (Exception ex) { Fallback(ex, message); }
         }
+    }
+
+    private static int _fallbacks;
+
+    /// <summary>
+    /// Kann das Protokoll nicht geschrieben werden, landet der Grund in %TEMP%\TaskDock-Notfall.txt –
+    /// damit sich auch Probleme beim Start direkt nach dem Hochfahren nachvollziehen lassen.
+    /// </summary>
+    private static void Fallback(Exception ex, string message)
+    {
+        if (++_fallbacks > 40) return;
+        try
+        {
+            string dir;
+            try { dir = AppPaths.DataDir; } catch (Exception dirEx) { dir = "(Ordner nicht ermittelbar: " + dirEx.Message + ")"; }
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "TaskDock-Notfall.txt"),
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  Protokoll nicht schreibbar ({ex.GetType().Name}: {ex.Message.Trim()}) | Ordner: {dir} | Zeile: {message}{Environment.NewLine}");
+        }
+        catch { }
     }
 
     public static void Error(string context, Exception ex) => Write($"FEHLER {context}: {ex}");
@@ -101,6 +133,8 @@ public sealed class Settings
     public bool DockFloating { get; set; } = true;
     /// <summary>Dock nur zeigen, wenn die Maus an den Bildschirmrand stößt.</summary>
     public bool DockAutoHide { get; set; }
+    /// <summary>Animation beim Drüberfahren der App-Symbole (lupe, huepfen, leuchten, schweben, zoom, aus).</summary>
+    public string DockHoverEffect { get; set; } = "lupe";
     /// <summary>Desktop-Symbole ausblenden, solange TaskDock läuft.</summary>
     public bool HideDesktopIcons { get; set; }
     /// <summary>Equalizer-Balken auf dem Live-Hintergrund.</summary>
@@ -129,7 +163,9 @@ public sealed class Settings
     /// <summary>Live-Hintergrund auch auf weiteren Bildschirmen.</summary>
     public bool WallpaperAllMonitors { get; set; } = true;
     /// <summary>Symbole des Infobereichs (Hintergrund-Apps) im Dock.</summary>
-    public bool ShowTray { get; set; } = true;
+    public bool ShowTray { get; set; }
+    /// <summary>Stand der Einstellungs-Umstellungen (einmalige Anpassungen bei Updates).</summary>
+    public int SettingsVersion { get; set; }
     /// <summary>Tastenkürzel der Schnellsuche, z. B. "Alt+Space"; "Aus" = keins.</summary>
     public string SearchHotkey { get; set; } = "Alt+Space";
     /// <summary>Wie oft ein Treffer über die Schnellsuche geöffnet wurde (für die Reihenfolge).</summary>
@@ -170,13 +206,55 @@ public sealed class Settings
     /// Lädt die Einstellungen. Ist die Datei kaputt oder leer (z. B. nach einem harten Neustart mitten im
     /// Speichern), kommt die Sicherung dran; die kaputte Datei wird zur Untersuchung aufgehoben statt überschrieben.
     /// </summary>
-    public static Settings Load()
+    /// <summary>
+    /// true, wenn eine Einstellungsdatei da ist, aber nicht gelesen werden konnte (z. B. direkt nach dem
+    /// Hochfahren). Dann wird nie gespeichert – sonst würden Standardwerte die echten Einstellungen überschreiben.
+    /// </summary>
+    public static bool LoadFailed { get; private set; }
+
+    /// <summary>Lässt sich die Einstellungsdatei (oder Sicherung) jetzt lesen? Ohne Datei: true (erster Start).</summary>
+    public static bool IsReadable()
     {
+        bool any = false;
         foreach (var path in new[] { FilePath, BackupPath })
         {
             try
             {
                 if (!File.Exists(path)) continue;
+                any = true;
+                var text = ReadShared(path);
+                if (!string.IsNullOrWhiteSpace(text) && JsonSerializer.Deserialize<Settings>(text, Options) != null) return true;
+            }
+            catch { }
+        }
+        return !any;
+    }
+
+    /// <summary>Beim Start: bis zu <paramref name="max"/> warten, bis die Einstellungen lesbar sind.</summary>
+    public static void WaitUntilReadable(TimeSpan max)
+    {
+        var until = DateTime.Now + max;
+        int attempts = 0;
+        while (true)
+        {
+            try { if (IsReadable()) break; }
+            catch { }
+            if (DateTime.Now >= until) break;
+            attempts++;
+            Thread.Sleep(500);
+        }
+        if (attempts > 0) Log.Write($"Einstellungen erst nach {attempts * 0.5:0.#} s lesbar (Start nach dem Hochfahren)");
+    }
+
+    public static Settings Load()
+    {
+        bool anyFile = false;
+        foreach (var path in new[] { FilePath, BackupPath })
+        {
+            try
+            {
+                if (!File.Exists(path)) continue;
+                anyFile = true;
                 var text = ReadShared(path);
                 if (string.IsNullOrWhiteSpace(text))
                 {
@@ -194,6 +272,11 @@ public sealed class Settings
                 Log.Error("Einstellungen laden " + Path.GetFileName(path), ex);
                 KeepBroken(path);
             }
+        }
+        if (anyFile)
+        {
+            LoadFailed = true;
+            Log.Write("Einstellungen nicht lesbar – vorläufig Standardwerte, die Datei bleibt geschützt (kein Speichern)");
         }
         return new Settings();
     }
@@ -227,7 +310,7 @@ public sealed class Settings
 
     public void Save()
     {
-        if (ReadOnly) return;
+        if (ReadOnly || LoadFailed) return; // nie Standardwerte über nicht lesbare echte Einstellungen schreiben
         string json;
         try { json = JsonSerializer.Serialize(this, Options); }
         catch (Exception ex)

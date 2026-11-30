@@ -142,7 +142,12 @@ public partial class App : Application
         };
         SessionEnding += (_, _) => _dock?.Cleanup();
 
-        if (snapshotPath == null) Autostart.RepairApproval();
+        if (snapshotPath == null)
+        {
+            Autostart.RepairApproval();
+            // Direkt nach dem Hochfahren sind die Einstellungen manchmal kurz nicht lesbar – kurz darauf warten
+            Settings.WaitUntilReadable(TimeSpan.FromSeconds(20));
+        }
         else Settings.ReadOnly = true; // Testläufe dürfen die Einstellungen des laufenden Docks nicht überschreiben
         _dock = new MainWindow(forceNoHide: args.Contains("--no-hide"), snapshotPath: snapshotPath);
         MainWindow = _dock;
