@@ -25,9 +25,11 @@ public partial class StatsWidget : UserControl
     public StatsWidget()
     {
         InitializeComponent();
-        _timer.Tick += (_, _) => Update();
-        Update();
+        _timer.Tick += (_, _) => Measure();
+        Measure();
         _timer.Start();
+        Unloaded += (_, _) => _timer.Stop();
+        Loaded += (_, _) => _timer.Start();
     }
 
     /// <summary>Wenig Platz im Dock: GPU nur noch im Tooltip.</summary>
@@ -38,16 +40,40 @@ public partial class StatsWidget : UserControl
         {
             if (_compact == value) return;
             _compact = value;
-            Update();
+            if (_last != null) Apply(_last);
         }
     }
     private bool _compact;
 
     internal string DebugText => $"CPU {CpuText.Text} RAM {RamText.Text} GPU {GpuText.Text} VRAM {VramText.Text}";
 
-    private void Update()
+    private sealed record Sample(double? Cpu, double? Ram, double UsedGb, double TotalGb, GpuSample? Gpu, (double Down, double Up)? Net);
+
+    private Sample? _last;
+    private int _measuring;
+
+    /// <summary>
+    /// Misst im Hintergrund: Grafikkarten-Zähler und Netzwerk-Statistik brauchen je über eine Sekunde und
+    /// würden sonst das ganze Dock (Animationen, Klicks) regelmäßig einfrieren lassen.
+    /// </summary>
+    private void Measure()
     {
-        double cpu = 0;
+        if (Interlocked.Exchange(ref _measuring, 1) == 1) return; // vorige Messung läuft noch
+        Task.Run(() =>
+        {
+            try
+            {
+                var sample = Read();
+                Dispatcher.BeginInvoke(() => { _last = sample; Apply(sample); });
+            }
+            catch (Exception ex) { Log.Error("Systemmonitor", ex); }
+            finally { Volatile.Write(ref _measuring, 0); }
+        });
+    }
+
+    private Sample Read()
+    {
+        double? cpu = null;
         if (Win32.GetSystemTimes(out long idle, out long kernel, out long user))
         {
             long total = kernel + user; // Kernel-Zeit enthält die Leerlaufzeit
@@ -55,21 +81,30 @@ public partial class StatsWidget : UserControl
             _prevIdle = idle;
             _prevTotal = total;
             cpu = dTotal > 0 ? Math.Clamp(1.0 - (double)dIdle / dTotal, 0, 1) : 0;
-            SetBar(CpuFill, CpuText, cpu, CpuNormal);
         }
-
-        string tip = $"Prozessor: {cpu * 100:0} % ausgelastet";
+        double? ram = null;
+        double usedGb = 0, totalGb = 0;
         var mem = new Win32.MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<Win32.MEMORYSTATUSEX>() };
         if (Win32.GlobalMemoryStatusEx(ref mem))
         {
-            double ram = mem.dwMemoryLoad / 100.0;
+            ram = mem.dwMemoryLoad / 100.0;
+            totalGb = mem.ullTotalPhys / 1024.0 / 1024 / 1024;
+            usedGb = (mem.ullTotalPhys - mem.ullAvailPhys) / 1024.0 / 1024 / 1024;
+        }
+        return new Sample(cpu, ram, usedGb, totalGb, GpuMonitor.Read(), _showNet ? ReadNet() : null);
+    }
+
+    private void Apply(Sample s)
+    {
+        if (s.Cpu is double cpu) SetBar(CpuFill, CpuText, cpu, CpuNormal);
+        string tip = $"Prozessor: {(s.Cpu ?? 0) * 100:0} % ausgelastet";
+        if (s.Ram is double ram)
+        {
             SetBar(RamFill, RamText, ram, RamNormal);
-            double totalGb = mem.ullTotalPhys / 1024.0 / 1024 / 1024;
-            double usedGb = (mem.ullTotalPhys - mem.ullAvailPhys) / 1024.0 / 1024 / 1024;
-            tip += $"\nArbeitsspeicher: {usedGb:0.0} von {totalGb:0.0} GB belegt";
+            tip += $"\nArbeitsspeicher: {s.UsedGb:0.0} von {s.TotalGb:0.0} GB belegt";
         }
 
-        var gpu = GpuMonitor.Read();
+        var gpu = s.Gpu;
         bool showGpu = gpu != null && !_compact;
         var gpuVis = showGpu ? Visibility.Visible : Visibility.Collapsed;
         GpuLabel.Visibility = GpuBar.Visibility = GpuText.Visibility = gpuVis;
@@ -91,7 +126,7 @@ public partial class StatsWidget : UserControl
         var netVis = showNet ? Visibility.Visible : Visibility.Collapsed;
         NetDown.Visibility = NetUp.Visibility = netVis;
         NetGap.Width = new GridLength(showNet ? 12 : 0);
-        if (ReadNet() is (double down, double up))
+        if (s.Net is (double down, double up))
         {
             DownText.Text = Rate(down);
             UpText.Text = Rate(up);
@@ -108,7 +143,7 @@ public partial class StatsWidget : UserControl
         {
             if (_showNet == value) return;
             _showNet = value;
-            Update();
+            if (_last != null) Apply(_last);
         }
     }
     private bool _showNet = true;

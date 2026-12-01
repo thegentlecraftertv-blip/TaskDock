@@ -62,7 +62,27 @@ internal static class Log
                 foreach (var line in Pending) w.Write(line);
                 Pending.Clear();
             }
-            catch (Exception ex) { Fallback(ex, message); }
+            catch (Exception ex)
+            {
+                Fallback(ex, message);
+                // später erneut versuchen, auch wenn keine neue Zeile kommt
+                _retry ??= new System.Threading.Timer(_ => RetryPending(), null, 10_000, 10_000);
+            }
+        }
+    }
+
+    private static System.Threading.Timer? _retry;
+
+    private static void RetryPending()
+    {
+        lock (Gate)
+        {
+            if (Pending.Count == 0) { _retry?.Dispose(); _retry = null; return; }
+        }
+        Write("(Protokoll war zeitweise nicht schreibbar – Zeilen nachgetragen)");
+        lock (Gate)
+        {
+            if (Pending.Count == 0) { _retry?.Dispose(); _retry = null; }
         }
     }
 
@@ -410,6 +430,41 @@ internal static class Autostart
     private static readonly byte[] Enabled = { 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
     private static string ExePath => Environment.ProcessPath ?? "";
+    public const string AutostartArg = "--autostart";
+    private static string RunValue => $"\"{ExePath}\" {AutostartArg}";
+
+    /// <summary>
+    /// Start mit Windows: warten, bis der Datenordner wirklich les- und schreibbar ist und die Windows-Taskleiste
+    /// steht. Direkt nach dem Anmelden klappt beides manchmal noch nicht – dann liefe das Dock mit
+    /// Standardwerten, ohne Protokoll und ohne zu speichern.
+    /// </summary>
+    public static void WaitForSession(TimeSpan max)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        string? problem = null;
+        while (sw.Elapsed < max)
+        {
+            problem = SessionProblem();
+            if (problem == null) break;
+            Thread.Sleep(1000);
+        }
+        if (problem != null) Log.Write($"Autostart: nach {sw.Elapsed.TotalSeconds:0} s noch nicht bereit ({problem}) – starte trotzdem");
+        else if (sw.Elapsed.TotalSeconds >= 1) Log.Write($"Autostart: Sitzung nach {sw.Elapsed.TotalSeconds:0} s bereit");
+    }
+
+    private static string? SessionProblem()
+    {
+        try
+        {
+            var probe = Path.Combine(AppPaths.DataDir, "start-probe.tmp");
+            File.WriteAllText(probe, DateTime.Now.ToString("O"));
+            File.Delete(probe);
+        }
+        catch (Exception ex) { return "Datenordner: " + ex.GetType().Name; }
+        if (!Settings.IsReadable()) return "Einstellungen nicht lesbar";
+        if (Native.Win32.FindWindow("Shell_TrayWnd", null) == IntPtr.Zero) return "Explorer-Taskleiste fehlt";
+        return null;
+    }
 
     public static bool IsEnabled()
     {
@@ -432,7 +487,7 @@ internal static class Autostart
             using var approved = Registry.CurrentUser.CreateSubKey(ApprovedKey);
             if (enabled)
             {
-                run.SetValue(ValueName, $"\"{ExePath}\"");
+                run.SetValue(ValueName, RunValue);
                 approved.SetValue(ValueName, Enabled, RegistryValueKind.Binary);
             }
             else
@@ -452,6 +507,13 @@ internal static class Autostart
         {
             using var run = Registry.CurrentUser.OpenSubKey(RunKey);
             if (run?.GetValue(ValueName) is not string s || !s.Contains(ExePath, StringComparison.OrdinalIgnoreCase)) return;
+            if (!s.Contains(AutostartArg, StringComparison.OrdinalIgnoreCase))
+            {
+                // ältere Fassung ohne --autostart: ergänzen, damit der Start nach dem Hochfahren abgesichert ist
+                using var writable = Registry.CurrentUser.CreateSubKey(RunKey);
+                writable.SetValue(ValueName, RunValue);
+                Log.Write("Autostart-Eintrag aktualisiert (--autostart)");
+            }
             using var approved = Registry.CurrentUser.CreateSubKey(ApprovedKey);
             if (approved.GetValue(ValueName) == null)
             {

@@ -141,12 +141,14 @@ public partial class App : Application
             ex.SetObserved();
         };
         SessionEnding += (_, _) => _dock?.Cleanup();
+        UiStallWatch.Attach(Dispatcher);
 
         if (snapshotPath == null)
         {
+            // Direkt nach dem Hochfahren sind Datenordner und Einstellungen manchmal noch nicht nutzbar – darauf warten
+            if (args.Contains(Autostart.AutostartArg)) Autostart.WaitForSession(TimeSpan.FromSeconds(120));
+            else Settings.WaitUntilReadable(TimeSpan.FromSeconds(20));
             Autostart.RepairApproval();
-            // Direkt nach dem Hochfahren sind die Einstellungen manchmal kurz nicht lesbar – kurz darauf warten
-            Settings.WaitUntilReadable(TimeSpan.FromSeconds(20));
         }
         else Settings.ReadOnly = true; // Testläufe dürfen die Einstellungen des laufenden Docks nicht überschreiben
         _dock = new MainWindow(forceNoHide: args.Contains("--no-hide"), snapshotPath: snapshotPath);
