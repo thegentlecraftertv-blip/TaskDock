@@ -114,6 +114,19 @@ public partial class App : Application
         int snapIdx = Array.IndexOf(args, "--snapshot");
         string? snapshotPath = snapIdx >= 0 && snapIdx + 1 < e.Args.Length ? e.Args[snapIdx + 1] : null;
 
+        if (snapshotPath == null && PackageContext.IsInsideOtherApp())
+        {
+            // Aus einer Store-App (z. B. Claude) gestartet: Windows leitet dann %APPDATA% in deren privaten Ordner um –
+            // Einstellungen landeten dort und wären nach einem Neustart weg. Darum über den Explorer normal neu starten.
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{Environment.ProcessPath}\"") { UseShellExecute = false });
+                Shutdown();
+                return;
+            }
+            catch { /* dann eben so weiterlaufen */ }
+        }
+
         if (snapshotPath == null)
         {
             _mutex = new Mutex(true, @"Local\TaskDock.SingleInstance", out _ownsMutex);
@@ -149,6 +162,7 @@ public partial class App : Application
             if (args.Contains(Autostart.AutostartArg)) Autostart.WaitForSession(TimeSpan.FromSeconds(120));
             else Settings.WaitUntilReadable(TimeSpan.FromSeconds(20));
             Autostart.RepairApproval();
+            ClaudeUsage.MigrateIfNeeded();
         }
         else Settings.ReadOnly = true; // Testläufe dürfen die Einstellungen des laufenden Docks nicht überschreiben
         _dock = new MainWindow(forceNoHide: args.Contains("--no-hide"), snapshotPath: snapshotPath);

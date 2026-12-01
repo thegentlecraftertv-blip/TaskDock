@@ -16,10 +16,25 @@ public sealed record UsageWindow(double UsedPercent, DateTimeOffset ResetsAt);
 /// </summary>
 internal static class ClaudeUsage
 {
-    public static string DataFile => Path.Combine(AppPaths.DataDir, "claude-usage.json");
-    public static string ScriptFile => Path.Combine(AppPaths.DataDir, "claude-statusline.ps1");
+    // Bewusst nicht unter %APPDATA%: Claude Code läuft oft in der Claude-App, und die bekommt von Windows
+    // einen umgeleiteten %APPDATA%-Ordner – TaskDock fände die Werte dort nie.
+    private static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "taskdock");
+    public static string DataFile => Path.Combine(Dir, "claude-usage.json");
+    public static string ScriptFile => Path.Combine(Dir, "claude-statusline.ps1");
     private static string ClaudeSettings =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "settings.json");
+
+    /// <summary>Beim Start: eine ältere Verbindung (Skript unter %APPDATA%) auf den neuen Ort umstellen.</summary>
+    public static void MigrateIfNeeded()
+    {
+        try
+        {
+            if (!IsConnected()) return;
+            var cmd = JsonNode.Parse(File.ReadAllText(ClaudeSettings))?["statusLine"]?["command"]?.GetValue<string>();
+            if (cmd != null && !cmd.Contains(ScriptFile, StringComparison.OrdinalIgnoreCase)) Connect();
+        }
+        catch (Exception ex) { Log.Error("Claude-Limits umstellen", ex); }
+    }
 
     public static (UsageWindow? FiveHour, UsageWindow? Week, DateTimeOffset At)? Read()
     {
@@ -90,7 +105,7 @@ internal static class ClaudeUsage
     /// <summary>Skript anlegen und als Statuszeile eintragen (vorher Sicherung von settings.json).</summary>
     public static void Connect()
     {
-        Directory.CreateDirectory(AppPaths.DataDir);
+        Directory.CreateDirectory(Dir);
         // mit BOM, damit Windows PowerShell Umlaute im Pfad richtig liest
         File.WriteAllText(ScriptFile, Script.Replace("@@FILE@@", DataFile.Replace("'", "''")), new UTF8Encoding(true));
         var root = ReadClaudeSettings();
