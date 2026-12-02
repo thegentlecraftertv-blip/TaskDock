@@ -24,6 +24,20 @@ internal static class DesktopLayer
         Win32.SendMessageTimeout(progman, 0x052C, new IntPtr(0xD), new IntPtr(1), 0, 1000, out _);
 
         IntPtr iconHost = IntPtr.Zero, wallpaperHost = IntPtr.Zero;
+
+        // Windows 11 24H2 und neuer: Icons (SHELLDLL_DefView) und Hintergrund-Ebene (WorkerW) liegen beide
+        // als Kinder in Progman. Dann ist ein oberstes WorkerW irgendein unsichtbares Fenster – dort
+        // eingehängt, bliebe der Live-Hintergrund (samt Songtext im Himmel) unsichtbar.
+        if (Win32.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+        {
+            var child = Win32.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
+            if (child != IntPtr.Zero)
+            {
+                Log.Write($"Desktop-Ebenen (Windows 11 24H2): Hintergrund=0x{child:X} Icons=0x{progman:X}");
+                return (child, progman);
+            }
+        }
+
         Win32.EnumWindows((top, _) =>
         {
             if (Win32.FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
