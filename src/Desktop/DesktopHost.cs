@@ -258,11 +258,12 @@ internal sealed class DesktopHost
         // Als Kind-Fenster zählen Left/Top relativ zur Desktop-Ebene (die links beim 2. Monitor beginnen kann).
         // Darum die Zielposition schon vor dem ersten Anzeigen setzen – sonst bleibt ein Abdruck auf dem 2. Monitor.
         var rc = monitor;
-        Win32.MapWindowPoints(IntPtr.Zero, _wallpaperHost, ref rc, 2);
+        Win32.MapWindowPoints(IntPtr.Zero, EmbedParent, ref rc, 2);
         window.Left = rc.Left / scale;
         window.Top = rc.Top / scale;
         var hwnd = new WindowInteropHelper(window).EnsureHandle();
-        Win32.SetParent(hwnd, _wallpaperHost);
+        if (DesktopLayer.Raised) DesktopLayer.EmbedRaised(hwnd, _wallpaperHost);
+        else Win32.SetParent(hwnd, _wallpaperHost);
         PlaceInHost(hwnd, monitor);
         window.Show();
         PlaceInHost(hwnd, monitor);
@@ -273,6 +274,9 @@ internal sealed class DesktopHost
         });
         return true;
     }
+
+    /// <summary>Elternfenster des Live-Hintergrunds: WorkerW, ab Windows 11 24H2 Progman selbst.</summary>
+    private IntPtr EmbedParent => DesktopLayer.Raised && DesktopLayer.Progman != IntPtr.Zero ? DesktopLayer.Progman : _wallpaperHost;
 
     /// <summary>Das Abbild von Wallpaper Engine wird nur gemacht, solange ein Glas-Widget es braucht und man es sieht.</summary>
     private bool EngineBackdropWanted() =>
@@ -345,8 +349,9 @@ internal sealed class DesktopHost
     private void PlaceInHost(IntPtr hwnd, Win32.RECT monitor)
     {
         var rc = monitor;
-        Win32.MapWindowPoints(IntPtr.Zero, _wallpaperHost, ref rc, 2);
+        Win32.MapWindowPoints(IntPtr.Zero, EmbedParent, ref rc, 2);
         Win32.SetWindowPos(hwnd, IntPtr.Zero, rc.Left, rc.Top, monitor.Width, monitor.Height, Win32.SWP_NOACTIVATE | Win32.SWP_NOZORDER);
+        if (DesktopLayer.Raised) DesktopLayer.KeepOrder(hwnd, _wallpaperHost);
     }
 
     private void CloseWallpaper()

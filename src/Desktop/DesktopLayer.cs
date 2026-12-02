@@ -11,6 +11,38 @@ namespace TaskDock.Desktop;
 /// </summary>
 internal static class DesktopLayer
 {
+    /// <summary>
+    /// Windows 11 24H2 und neuer ("raised desktop"): Icons und Hintergrund-Ebene sind Kinder von Progman,
+    /// das per DirectComposition zeichnet. Ein Live-Hintergrund muss dann selbst Kind von Progman sein,
+    /// als "layered" markiert und zwischen Icons (oben) und WorkerW (unten) einsortiert – sonst bleibt er unsichtbar.
+    /// </summary>
+    public static bool Raised { get; private set; }
+    public static IntPtr Progman { get; private set; }
+    public static IntPtr DefView { get; private set; }
+
+    [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
+    private const long WS_EX_LAYERED = 0x80000;
+    private const uint LWA_ALPHA = 0x2;
+
+    /// <summary>24H2: Fenster in Progman einhängen, layered machen und unter die Icons sortieren.</summary>
+    public static void EmbedRaised(IntPtr hwnd, IntPtr workerW)
+    {
+        long ex = Win32.GetExStyle(hwnd) | WS_EX_LAYERED;
+        Win32.SetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE, new IntPtr(ex));
+        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        Win32.SetParent(hwnd, Progman);
+        KeepOrder(hwnd, workerW);
+        Log.Write("Live-Hintergrund: in Progman eingehängt (24H2, layered, unter den Icons)");
+    }
+
+    /// <summary>Reihenfolge in Progman: Icons, darunter der Live-Hintergrund, ganz unten WorkerW.</summary>
+    public static void KeepOrder(IntPtr hwnd, IntPtr workerW)
+    {
+        const uint flags = Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE;
+        if (DefView != IntPtr.Zero) Win32.SetWindowPos(hwnd, DefView, 0, 0, 0, 0, flags);
+        if (workerW != IntPtr.Zero) Win32.SetWindowPos(workerW, hwnd, 0, 0, 0, 0, flags);
+    }
+
     private const uint SPI_SETDESKWALLPAPER = 0x0014;
     private const uint SPI_GETDESKWALLPAPER = 0x0073;
 
@@ -28,11 +60,15 @@ internal static class DesktopLayer
         // Windows 11 24H2 und neuer: Icons (SHELLDLL_DefView) und Hintergrund-Ebene (WorkerW) liegen beide
         // als Kinder in Progman. Dann ist ein oberstes WorkerW irgendein unsichtbares Fenster – dort
         // eingehängt, bliebe der Live-Hintergrund (samt Songtext im Himmel) unsichtbar.
-        if (Win32.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+        Progman = progman;
+        Raised = false;
+        DefView = Win32.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+        if (DefView != IntPtr.Zero)
         {
             var child = Win32.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
             if (child != IntPtr.Zero)
             {
+                Raised = true;
                 Log.Write($"Desktop-Ebenen (Windows 11 24H2): Hintergrund=0x{child:X} Icons=0x{progman:X}");
                 return (child, progman);
             }
