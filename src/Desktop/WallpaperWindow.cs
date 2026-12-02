@@ -61,7 +61,10 @@ internal sealed class WallpaperWindow : Window
         ShowActivated = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Background = overlay ? Brushes.Transparent : Brushes.Black;
-        if (overlay) AllowsTransparency = true;
+        // Windows 11 24H2: Kindfenster von Progman müssen "layered" sein. Ein normales WPF-Fenster lässt sich
+        // nachträglich nicht dazu machen (WPF entfernt das Bit) – darum gleich als layered Fenster anlegen.
+        if (overlay || DesktopLayer.Raised) AllowsTransparency = true;
+        if (!overlay && DesktopLayer.Raised) _frame.Interval = TimeSpan.FromMilliseconds(50); // Software-Weg, etwas sparsamer
 
         _baseBrush = new SolidColorBrush(Palette.Dark(Palette.Default[0]));
         if (!overlay) _root.Background = _baseBrush;
