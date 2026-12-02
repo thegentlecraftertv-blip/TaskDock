@@ -27,12 +27,35 @@ internal static class DesktopLayer
     /// <summary>24H2: Fenster in Progman einhängen, layered machen und unter die Icons sortieren.</summary>
     public static void EmbedRaised(IntPtr hwnd, IntPtr workerW)
     {
+        // Echtes Kindfenster (WS_CHILD statt WS_POPUP) – in der DirectComposition-Ebene von Progman werden
+        // eingehängte Popup-Fenster sonst nicht mitgezeichnet.
+        const long WS_POPUP = 0x80000000L, WS_CHILD = 0x40000000L, WS_CAPTION = 0xC00000L, WS_THICKFRAME = 0x40000L;
+        long style = (Win32.GetStyle(hwnd) & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME)) | WS_CHILD;
+        Win32.SetWindowLongPtr(hwnd, Win32.GWL_STYLE, new IntPtr(style));
         long ex = Win32.GetExStyle(hwnd) | WS_EX_LAYERED;
         Win32.SetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE, new IntPtr(ex));
         SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
         Win32.SetParent(hwnd, Progman);
         KeepOrder(hwnd, workerW);
-        Log.Write("Live-Hintergrund: in Progman eingehängt (24H2, layered, unter den Icons)");
+        Log.Write("Live-Hintergrund: in Progman eingehängt (24H2, Kindfenster, layered, unter den Icons)");
+    }
+
+    /// <summary>Fürs Protokoll (24H2): Aufbau von Progman und Zustand des Live-Hintergrunds.</summary>
+    public static void LogRaisedLayout(IntPtr ours)
+    {
+        try
+        {
+            var parts = new List<string>();
+            for (var c = Win32.GetWindow(Progman, 5 /*GW_CHILD*/); c != IntPtr.Zero; c = Win32.GetWindow(c, 2 /*GW_HWNDNEXT*/))
+            {
+                Win32.GetWindowRect(c, out var r);
+                string name = c == ours ? "TaskDock" : Win32.GetClassName(c);
+                parts.Add($"{name} 0x{c:X} {(Win32.IsWindowVisible(c) ? "sichtbar" : "unsichtbar")} ({r.Left},{r.Top} {r.Width}x{r.Height}) st=0x{Win32.GetStyle(c):X} ex=0x{Win32.GetExStyle(c):X}");
+            }
+            Win32.GetWindowRect(Progman, out var pr);
+            Log.Write($"DIAG 24H2: Progman ({pr.Left},{pr.Top} {pr.Width}x{pr.Height}) ex=0x{Win32.GetExStyle(Progman):X}, Kinder von oben: " + string.Join(" | ", parts));
+        }
+        catch (Exception ex) { Log.Error("DIAG 24H2", ex); }
     }
 
     /// <summary>Reihenfolge in Progman: Icons, darunter der Live-Hintergrund, ganz unten WorkerW.</summary>

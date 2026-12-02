@@ -271,6 +271,11 @@ internal sealed class DesktopHost
         {
             await Task.Delay(400);
             PlaceInHost(hwnd, monitor);
+            if (DesktopLayer.Raised)
+            {
+                await Task.Delay(2000);
+                DesktopLayer.LogRaisedLayout(hwnd);
+            }
         });
         return true;
     }
