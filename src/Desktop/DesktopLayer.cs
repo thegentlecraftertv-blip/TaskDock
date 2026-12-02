@@ -63,7 +63,9 @@ internal static class DesktopLayer
     {
         const uint flags = Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE;
         if (DefView != IntPtr.Zero) Win32.SetWindowPos(hwnd, DefView, 0, 0, 0, 0, flags);
-        if (workerW != IntPtr.Zero) Win32.SetWindowPos(workerW, hwnd, 0, 0, 0, 0, flags);
+        // WorkerW (normales Hintergrundbild) immer ganz nach unten – nicht nur unter dieses Fenster,
+        // sonst rutscht bei zwei Bildschirmen der zuerst eingehängte Live-Hintergrund darunter.
+        if (workerW != IntPtr.Zero) Win32.SetWindowPos(workerW, new IntPtr(1) /*HWND_BOTTOM*/, 0, 0, 0, 0, flags);
     }
 
     private const uint SPI_SETDESKWALLPAPER = 0x0014;
