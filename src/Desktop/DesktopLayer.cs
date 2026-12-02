@@ -32,12 +32,45 @@ internal static class DesktopLayer
         const long WS_POPUP = 0x80000000L, WS_CHILD = 0x40000000L, WS_CAPTION = 0xC00000L, WS_THICKFRAME = 0x40000L;
         long style = (Win32.GetStyle(hwnd) & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME)) | WS_CHILD;
         Win32.SetWindowLongPtr(hwnd, Win32.GWL_STYLE, new IntPtr(style));
-        long ex = Win32.GetExStyle(hwnd) | WS_EX_LAYERED;
-        Win32.SetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE, new IntPtr(ex));
-        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        EnsureLayered(hwnd);
+        // WPF schreibt seine eigenen Fenster-Stile zurück und wirft dabei WS_EX_LAYERED wieder raus.
+        // Progman hat ab 24H2 keine eigene Zeichenfläche (WS_EX_NOREDIRECTIONBITMAP) – ohne LAYERED
+        // bleibt das Kindfenster unsichtbar. Darum jede Stil-Änderung abfangen.
+        System.Windows.Interop.HwndSource.FromHwnd(hwnd)?.AddHook(KeepLayeredHook);
         Win32.SetParent(hwnd, Progman);
         KeepOrder(hwnd, workerW);
-        Log.Write("Live-Hintergrund: in Progman eingehängt (24H2, Kindfenster, layered, unter den Icons)");
+        Log.Write($"Live-Hintergrund: in Progman eingehängt (24H2, Kindfenster, layered, unter den Icons) ex=0x{Win32.GetExStyle(hwnd):X}");
+    }
+
+    private static void EnsureLayered(IntPtr hwnd)
+    {
+        long ex = Win32.GetExStyle(hwnd);
+        if ((ex & WS_EX_LAYERED) == 0) Win32.SetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE, new IntPtr(ex | WS_EX_LAYERED));
+        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct STYLESTRUCT { public uint Old; public uint New; }
+
+    private static IntPtr KeepLayeredHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WM_STYLECHANGING = 0x007C, WM_STYLECHANGED = 0x007D;
+        if (wParam.ToInt64() != Win32.GWL_EXSTYLE) return IntPtr.Zero;
+        if (msg == WM_STYLECHANGING)
+        {
+            var s = Marshal.PtrToStructure<STYLESTRUCT>(lParam);
+            if ((s.New & WS_EX_LAYERED) == 0)
+            {
+                s.New |= (uint)WS_EX_LAYERED;
+                Marshal.StructureToPtr(s, lParam, false);
+            }
+        }
+        else if (msg == WM_STYLECHANGED)
+        {
+            // Nach einer Änderung braucht ein layered Fenster wieder seine Deckkraft, sonst bleibt es leer
+            SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        }
+        return IntPtr.Zero;
     }
 
     /// <summary>Fürs Protokoll (24H2): Aufbau von Progman und Zustand des Live-Hintergrunds.</summary>
@@ -62,6 +95,7 @@ internal static class DesktopLayer
     public static void KeepOrder(IntPtr hwnd, IntPtr workerW)
     {
         const uint flags = Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE;
+        EnsureLayered(hwnd);
         if (DefView != IntPtr.Zero) Win32.SetWindowPos(hwnd, DefView, 0, 0, 0, 0, flags);
         // WorkerW (normales Hintergrundbild) immer ganz nach unten – nicht nur unter dieses Fenster,
         // sonst rutscht bei zwei Bildschirmen der zuerst eingehängte Live-Hintergrund darunter.
