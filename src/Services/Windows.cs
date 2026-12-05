@@ -201,12 +201,39 @@ internal static class AppLauncher
 
     public static void Activate(IntPtr hwnd)
     {
-        if (Win32.IsIconic(hwnd)) Win32.ShowWindowAsync(hwnd, Win32.SW_RESTORE);
+        bool iconic = Win32.IsIconic(hwnd);
+        bool wasMaximized = iconic ? RestoresMaximized(hwnd) : Win32.IsZoomed(hwnd);
+        // Wie die Windows-Taskleiste: SC_RESTORE schicken (holt maximierte Fenster maximiert zurück)
+        if (iconic) Win32.PostMessage(hwnd, WM_SYSCOMMAND, (IntPtr)SC_RESTORE, IntPtr.Zero);
         if (!Win32.SetForegroundWindow(hwnd) || Win32.GetForegroundWindow() != hwnd)
             Win32.SwitchToThisWindow(hwnd, true);
+        if (wasMaximized) _ = KeepMaximizedAsync(hwnd);
     }
 
-    public static void Minimize(IntPtr hwnd) => Win32.ShowWindowAsync(hwnd, Win32.SW_MINIMIZE);
+    /// <summary>
+    /// Discord (Electron) macht sich nach dem Zurückholen aus dem Dock kurz darauf selbst zu einem normalen
+    /// Fenster in Bildschirmgröße (leicht versetzt). War es maximiert, wird es dann gleich wieder maximiert.
+    /// </summary>
+    private static async Task KeepMaximizedAsync(IntPtr hwnd)
+    {
+        foreach (var wait in new[] { 250, 500, 1000 })
+        {
+            await Task.Delay(wait);
+            if (!Win32.IsWindow(hwnd) || Win32.IsIconic(hwnd)) return; // inzwischen minimiert/geschlossen → nichts tun
+            if (!Win32.IsZoomed(hwnd)) Win32.PostMessage(hwnd, WM_SYSCOMMAND, (IntPtr)SC_MAXIMIZE, IntPtr.Zero);
+        }
+    }
+
+    private static bool RestoresMaximized(IntPtr hwnd)
+    {
+        var p = new Win32.WINDOWPLACEMENT { length = System.Runtime.InteropServices.Marshal.SizeOf<Win32.WINDOWPLACEMENT>() };
+        return Win32.GetWindowPlacement(hwnd, ref p) && (p.flags & Win32.WPF_RESTORETOMAXIMIZED) != 0;
+    }
+
+    private const uint WM_SYSCOMMAND = 0x0112;
+    private const int SC_MINIMIZE = 0xF020, SC_MAXIMIZE = 0xF030, SC_RESTORE = 0xF120;
+
+    public static void Minimize(IntPtr hwnd) => Win32.PostMessage(hwnd, WM_SYSCOMMAND, (IntPtr)SC_MINIMIZE, IntPtr.Zero);
 
     public static void Close(IntPtr hwnd) => Win32.PostMessage(hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
 }

@@ -19,6 +19,17 @@ internal static class Win32
     public const int SW_MINIMIZE = 6;
     public const int SW_SHOWNA = 8;
     public const int SW_RESTORE = 9;
+    public const int WPF_RESTORETOMAXIMIZED = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WINDOWPLACEMENT
+    {
+        public int length, flags, showCmd;
+        public int minX, minY, maxX, maxY;
+        public int normalLeft, normalTop, normalRight, normalBottom;
+    }
+
+    [DllImport("user32.dll")] public static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
 
     public const uint GW_OWNER = 4;
     public const int DWMWA_CLOAKED = 14;
