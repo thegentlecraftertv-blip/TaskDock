@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         _forceNoHide = forceNoHide || snapshotPath != null;
         _snapshotPath = snapshotPath;
         _settings = Settings.Load();
+        MediaService.Instance.SetPreferred(_settings.MusicApp);
         if (_settings.SettingsVersion < 1)
         {
             // 1.0.5: Infobereich-Symbole sind standardmäßig aus dem Dock entfernt

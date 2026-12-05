@@ -139,6 +139,10 @@ internal sealed class SettingsWindow : Window
         }));
         limitsRow.Children.Add(limitButtons);
         Toggle("Musik", null, () => _s.ShowMedia, v => SetWidget(() => _s.ShowMedia = v));
+        Choice("Musik-App", "Nach dieser App richten sich Musik-Widget, Songtexte, Live-Hintergrund und Equalizer. " +
+                            "Automatisch: Spotify oder Apple Music, sonst was gerade spielt.",
+            MusicApps.Choices, () => MusicApps.Normalize(_s.MusicApp),
+            id => { _s.MusicApp = id; _s.Save(); MediaService.Instance.SetPreferred(id); });
         Toggle("Fokus-Timer", null, () => _s.ShowFocus, v => SetWidget(() => _s.ShowFocus = v));
         Toggle("Wetter", null, () => _s.ShowWeather, v => SetWidget(() => _s.ShowWeather = v));
         Toggle("CPU, RAM & GPU", null, () => _s.ShowStats, v => SetWidget(() => _s.ShowStats = v));
@@ -170,7 +174,7 @@ internal sealed class SettingsWindow : Window
             () => _s.DesktopWallpaper, v => { _s.DesktopWallpaper = v; _s.Save(); _dock.DesktopHost?.ApplyWallpaper(); });
         Toggle("Live-Hintergrund auch auf weiteren Bildschirmen", null,
             () => _s.WallpaperAllMonitors, v => { _s.WallpaperAllMonitors = v; _s.Save(); _dock.DesktopHost?.ApplyWallpaper(); });
-        Toggle("Equalizer", "Balken im Takt der Musik (hört nur Spotify, sonst alles außer Discord).",
+        Toggle("Equalizer", "Balken im Takt der Musik (hört nur die Musik-App, sonst alles außer Discord).",
             () => _s.ShowEqualizer, v => { _s.ShowEqualizer = v; _s.Save(); _dock.DesktopHost?.ApplyWallpaper(); });
         Toggle("Desktop-Symbole ausblenden", "Für einen aufgeräumten Desktop – solange TaskDock läuft (die Windows-Einstellung bleibt unverändert).",
             () => _s.HideDesktopIcons, v => { _s.HideDesktopIcons = v; _s.Save(); _dock.DesktopHost?.ApplyWallpaper(); });

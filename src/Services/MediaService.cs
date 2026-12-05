@@ -103,11 +103,23 @@ internal sealed class MediaService
 
     /// <summary>Name der App hinter der aktuellen Wiedergabe (z. B. "Spotify.exe").</summary>
     public string SourceApp => _session?.SourceAppUserModelId ?? "";
-    public bool IsSpotify => SourceApp.Contains("spotify", StringComparison.OrdinalIgnoreCase);
+    public bool IsSpotify => MusicApps.IsSpotify(SourceApp);
+    public bool IsAppleMusic => MusicApps.IsAppleMusic(SourceApp);
+
+    /// <summary>Gewählte Musik-App ("auto", "spotify", "applemusic") – Einstellungen setzen sie.</summary>
+    public static string Preferred { get; private set; } = MusicApps.Auto;
+
+    /// <summary>Andere Musik-App gewählt: sofort zu ihr wechseln.</summary>
+    public void SetPreferred(string? id)
+    {
+        Preferred = MusicApps.Normalize(id);
+        Post(Attach);
+    }
 
     /// <summary>
-    /// Welche Wiedergabe angezeigt wird: Spotify hat Vorrang (spielend vor pausiert), sonst eine spielende App,
-    /// sonst die von Windows gewählte. So springen Dock und Songtexte nicht zu einem Video im Browser.
+    /// Welche Wiedergabe angezeigt wird. Gewählte Musik-App: sie zuerst (spielend vor pausiert), sonst eine spielende
+    /// App. Automatisch: eine Musik-App (Spotify, Apple Music), die spielt, dann jede spielende App, dann eine
+    /// pausierte Musik-App. So springen Dock und Songtexte nicht zu einem Video im Browser.
     /// </summary>
     private GSMTC.GlobalSystemMediaTransportControlsSession? PickSession()
     {
@@ -120,11 +132,17 @@ internal sealed class MediaService
                 try { return s.GetPlaybackInfo()?.PlaybackStatus == GSMTC.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing; }
                 catch { return false; }
             }
-            bool Spotify(GSMTC.GlobalSystemMediaTransportControlsSession s) =>
-                (s.SourceAppUserModelId ?? "").Contains("spotify", StringComparison.OrdinalIgnoreCase);
-            return sessions.FirstOrDefault(s => Spotify(s) && Playing(s))
+            var preferred = Preferred;
+            bool Music(GSMTC.GlobalSystemMediaTransportControlsSession s) =>
+                MusicApps.Matches(preferred, s.SourceAppUserModelId ?? "");
+            if (preferred != MusicApps.Auto)
+                return sessions.FirstOrDefault(s => Music(s) && Playing(s))
+                    ?? sessions.FirstOrDefault(Music)
+                    ?? sessions.FirstOrDefault(Playing)
+                    ?? _manager.GetCurrentSession();
+            return sessions.FirstOrDefault(s => Music(s) && Playing(s))
                 ?? sessions.FirstOrDefault(Playing)
-                ?? sessions.FirstOrDefault(Spotify)
+                ?? sessions.FirstOrDefault(Music)
                 ?? _manager.GetCurrentSession();
         }
         catch { return _manager.GetCurrentSession(); }
@@ -299,6 +317,8 @@ internal sealed class MediaService
             // Nur im Infobereich oder noch nicht gestartet: über die App-ID öffnen (holt eine laufende
             // Instanz nach vorne) und maximieren, sobald das Fenster da ist
             if (aumid.Contains('!')) AppLauncher.Launch(@"shell:AppsFolder\" + aumid, null, null);
+            else if (string.IsNullOrEmpty(aumid) && Preferred == MusicApps.AppleMusic)
+                AppLauncher.Launch(@"shell:AppsFolder\" + MusicApps.AppleMusicAumid, null, null);
             else if (IsSpotify || string.IsNullOrEmpty(aumid)) AppLauncher.Launch("spotify:", null, null);
             else AppLauncher.Launch(@"shell:AppsFolder\" + aumid, null, null);
             for (int i = 0; i < 60; i++)
@@ -328,6 +348,7 @@ internal sealed class MediaService
     private IntPtr FindPlayerWindow()
     {
         var aumid = SourceApp;
+        if (string.IsNullOrEmpty(aumid) && Preferred == MusicApps.AppleMusic) aumid = MusicApps.AppleMusicAumid;
         if (IsSpotify || string.IsNullOrEmpty(aumid))
         {
             var pids = System.Diagnostics.Process.GetProcessesByName("Spotify").Select(p => { using (p) return (uint)p.Id; }).ToHashSet();
@@ -404,4 +425,38 @@ internal sealed class MediaService
         }
         catch { return (null, 0); }
     }
+}
+
+/// <summary>Bekannte Musik-Apps: woran man sie in der Mediensteuerung und als Prozess erkennt.</summary>
+internal static class MusicApps
+{
+    public const string Auto = "auto", Spotify = "spotify", AppleMusic = "applemusic";
+    /// <summary>App-ID von Apple Music aus dem Microsoft Store.</summary>
+    public const string AppleMusicAumid = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+
+    public static readonly (string Id, string Name)[] Choices =
+        { (Auto, "Automatisch"), (Spotify, "Spotify"), (AppleMusic, "Apple Music") };
+
+    public static string Normalize(string? id) => id is Spotify or AppleMusic ? id : Auto;
+
+    public static bool IsSpotify(string aumid) => aumid.Contains("spotify", StringComparison.OrdinalIgnoreCase);
+    // Store-App ("AppleInc.AppleMusicWin_…!App") oder das alte iTunes
+    public static bool IsAppleMusic(string aumid) =>
+        aumid.Contains("AppleMusic", StringComparison.OrdinalIgnoreCase) || aumid.Contains("iTunes", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gehört die Wiedergabe zur gewählten Musik-App? Automatisch = irgendeine bekannte.</summary>
+    public static bool Matches(string preferred, string aumid) => preferred switch
+    {
+        Spotify => IsSpotify(aumid),
+        AppleMusic => IsAppleMusic(aumid),
+        _ => IsSpotify(aumid) || IsAppleMusic(aumid),
+    };
+
+    /// <summary>Prozessnamen, die der Equalizer mithören soll – in dieser Reihenfolge versucht.</summary>
+    public static (string Process, string Name)[] Processes(string preferred) => preferred switch
+    {
+        Spotify => new[] { ("Spotify", "Spotify") },
+        AppleMusic => new[] { ("AppleMusic", "Apple Music"), ("iTunes", "iTunes") },
+        _ => new[] { ("Spotify", "Spotify"), ("AppleMusic", "Apple Music"), ("iTunes", "iTunes") },
+    };
 }

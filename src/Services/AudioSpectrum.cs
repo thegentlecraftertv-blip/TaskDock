@@ -172,7 +172,7 @@ internal sealed class AudioSpectrum : IDisposable
     public string SourceDescription { get; private set; } = "";
 
     /// <summary>
-    /// Läuft Spotify, hört der Equalizer nur Spotify (samt Unterprozessen). Sonst alles außer Discord,
+    /// Läuft die gewählte Musik-App (automatisch: Spotify oder Apple Music), hört der Equalizer nur sie (samt Unterprozessen). Sonst alles außer Discord,
     /// damit Sprachchat und Benachrichtigungen die Balken nicht bewegen.
     /// </summary>
     private static (uint Pid, bool Include, string Name) PickTarget()
@@ -191,8 +191,11 @@ internal sealed class AudioSpectrum : IDisposable
             }
             finally { foreach (var p in list) p.Dispose(); }
         }
-        uint spotify = Root("Spotify");
-        if (spotify != 0) return (spotify, true, "nur Spotify");
+        foreach (var (process, name) in MusicApps.Processes(MediaService.Preferred))
+        {
+            uint music = Root(process);
+            if (music != 0) return (music, true, "nur " + name);
+        }
         uint discord = Root("Discord");
         if (discord != 0) return (discord, false, "alles außer Discord");
         return (0, false, "alles");
@@ -303,7 +306,7 @@ internal sealed class AudioSpectrum : IDisposable
                     }
                     capture.ReleaseBuffer(frames);
                 }
-                // Spotify gestartet/beendet? Dann neu verbinden
+                // Musik-App gestartet/beendet oder andere gewählt? Dann neu verbinden
                 if (Environment.TickCount64 - lastCheck > 3000)
                 {
                     lastCheck = Environment.TickCount64;

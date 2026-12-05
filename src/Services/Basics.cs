@@ -159,6 +159,8 @@ public sealed class Settings
     public bool HideDesktopIcons { get; set; }
     /// <summary>Equalizer-Balken auf dem Live-Hintergrund.</summary>
     public bool ShowEqualizer { get; set; } = true;
+    /// <summary>Nach welcher Musik-App sich Dock, Songtexte und Equalizer richten (auto, spotify, applemusic).</summary>
+    public string MusicApp { get; set; } = "auto";
     /// <summary>GitHub-Repository für Updates ("besitzer/name"); leer = keine Updates.</summary>
     public string UpdateRepo
     {
